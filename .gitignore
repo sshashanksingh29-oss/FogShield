@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.local
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# AWS / SAM
+.aws-sam/
+samconfig.toml
+
+# Local development data & uploads
+backend/.local_data/
+backend/.local_uploads/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+.local_data/
+.local_uploads/
+.aws/
+*.log
+*.p12
+*.pfx
+*.sqlite*
+*.db
+*.zip
+credentials
+node_modules/
+dist/

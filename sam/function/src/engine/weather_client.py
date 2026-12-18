@@ -1,0 +1,534 @@
+"""Multi-source weather forecast clients (Open-Meteo + MET Norway) with span-verified caching."""
+
+from __future__ import annotations
+
+import logging
+import math
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+
+import httpx
+
+from src.common.config import get_settings
+
+logger = logging.getLogger(__name__)
+
+HOURLY_FIELDS = ",".join(
+    [
+        "visibility",
+        "temperature_2m",
+        "dew_point_2m",
+        "relative_humidity_2m",
+        "wind_speed_10m",
+        "precipitation",
+        "weather_code",
+    ]
+)
+
+MODELS = {"gfs_global":"GFS", "ecmwf_ifs":"IFS"}
+
+
+def split_models(item):
+    """Keep model runs separate, with their common UTC time axis."""
+    hourly = item.get("hourly") or {}
+    units = item.get("hourly_units") or {}
+    if item.get("utc_offset_seconds",0)!=0:
+        raise ValueError("Expected UTC forecast hours")
+    split = {}
+    for suffix, name in MODELS.items():
+        fields = {field:hourly[field+"_"+suffix] for field in HOURLY_FIELDS.split(",")
+                  if field+"_"+suffix in hourly}
+        if not fields or units.get("visibility_"+suffix,"m")!="m":
+            continue
+        split[name] = {"time":hourly.get("time",[]), **fields}
+    if not split:
+        if units.get("visibility","m")!="m":
+            raise ValueError("Expected visibility in metres")
+        return hourly
+    # Root fields preserve compatibility for single-snapshot callers.
+    return {**next(iter(split.values())), "_models":split}
+
+
+MET_NO_URL = "https://api.met.no/weatherapi/locationforecast/2.0/complete"
+MET_NO_USER_AGENT = "FogShieldStudentPrototype/1.0 (https://github.com/fogshield)"
+
+
+@dataclass(frozen=True)
+class WeatherSnapshot:
+    """Weather metrics matched to a coordinate and estimated arrival time."""
+
+    visibility_m: float | None
+    temperature_c: float | None
+    dew_point_c: float | None
+    humidity_pct: float | None
+    wind_speed_kmh: float | None
+    precipitation_mm: float | None
+    weather_code: int | None
+    forecast_hour_iso: str
+    data_status: str  # "LIVE" | "CACHED" | "STALE_CACHE" | "OUT_OF_RANGE" | "UNAVAILABLE"
+    fetched_at_iso: str
+    source_name: str = "Open-Meteo"
+    fog_area_fraction: float | None = None
+    low_cloud_pct: float | None = None
+    visibility_hours: tuple = ()
+
+
+class WeatherCacheBackend:
+    """Protocol-like base for weather cache implementations."""
+
+    def get(self, coord_key: str, forecast_date: str) -> dict[str, Any] | None:
+        return None
+
+    def put(self, coord_key: str, forecast_date: str, payload: dict[str, Any], ttl_epoch: int) -> None:
+        return None
+
+
+def _grid_key(lat: float, lng: float) -> str:
+    return f"{lat:.4f}_{lng:.4f}"
+
+
+def _parse_utc_hour(iso_str: str) -> datetime:
+    cleaned = iso_str.replace("Z", "+00:00")
+    dt = datetime.fromisoformat(cleaned)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _hourly_covers_span(hourly_data: dict[str, Any], start_utc: datetime, end_utc: datetime) -> bool:
+    times = hourly_data.get("time") or []
+    if not times:
+        return False
+    first_dt = _parse_utc_hour(times[0])
+    last_dt = _parse_utc_hour(times[-1])
+    return first_dt <= start_utc + timedelta(hours=1) and last_dt >= end_utc - timedelta(hours=1)
+
+
+def _lerp_optional(a: Any, b: Any, weight: float) -> float | None:
+    if a is None and b is None:
+        return None
+    if a is None:
+        return float(b)
+    if b is None:
+        return float(a)
+    return round(float(a) + (float(b) - float(a)) * weight, 2)
+
+
+def extract_snapshot_for_time(
+    hourly_data: dict[str, list[Any]],
+    target_dt: datetime,
+    data_status: str,
+    fetched_at_iso: str,
+    source_name: str = "Open-Meteo",
+) -> WeatherSnapshot:
+    """Interpolate hourly forecast metrics to target_dt (preserving exact hour matches)."""
+    times: list[str] = hourly_data.get("time") or []
+    if not times:
+        return WeatherSnapshot(
+            visibility_m=None,
+            temperature_c=None,
+            dew_point_c=None,
+            humidity_pct=None,
+            wind_speed_kmh=None,
+            precipitation_mm=None,
+            weather_code=None,
+            forecast_hour_iso=target_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+            data_status="OUT_OF_RANGE" if data_status == "OUT_OF_RANGE" else "UNAVAILABLE",
+            fetched_at_iso=fetched_at_iso,
+            source_name=source_name,
+        )
+
+    target_utc = (
+        target_dt.astimezone(timezone.utc)
+        if target_dt.tzinfo
+        else target_dt.replace(tzinfo=timezone.utc)
+    )
+    parsed_times = [_parse_utc_hour(t) for t in times]
+
+    # Find bracketing indices for linear interpolation when target falls between hours
+    before_idx = max(
+        (i for i, t in enumerate(parsed_times) if t <= target_utc),
+        default=0,
+    )
+    after_idx = min(
+        (i for i, t in enumerate(parsed_times) if t >= target_utc),
+        default=len(parsed_times) - 1,
+    )
+    best_idx = min(
+        range(len(parsed_times)),
+        key=lambda idx: abs((parsed_times[idx] - target_utc).total_seconds()),
+    )
+    gap_hours = abs((parsed_times[best_idx] - target_utc).total_seconds()) / 3600.0
+    if target_utc < parsed_times[0] or target_utc > parsed_times[-1] or gap_hours > 1:
+        return extract_snapshot_for_time({}, target_dt, "OUT_OF_RANGE", fetched_at_iso, source_name)
+    effective_status = data_status
+
+    def _pick(key: str, idx: int) -> Any:
+        arr = hourly_data.get(key) or []
+        return arr[idx] if idx < len(arr) else None
+
+    span_sec = (parsed_times[after_idx] - parsed_times[before_idx]).total_seconds()
+    if span_sec > 3600:
+        return extract_snapshot_for_time({}, target_dt, "UNAVAILABLE", fetched_at_iso, source_name)
+    def visibility(idx):
+        v = _pick("visibility",idx)
+        return v if type(v) in (int,float) and math.isfinite(v) and v>=0 else None
+
+    samples = tuple((parsed_times[i].isoformat(),visibility(i)) for i in dict.fromkeys([before_idx,after_idx]))
+    if before_idx != after_idx and 0 < span_sec <= 3600:
+        weight = (target_utc - parsed_times[before_idx]).total_seconds() / span_sec
+        vis = _lerp_optional(visibility(before_idx), visibility(after_idx), weight) if all(v is not None for _,v in samples) else None
+        temp = _lerp_optional(_pick("temperature_2m", before_idx), _pick("temperature_2m", after_idx), weight)
+        dew = _lerp_optional(_pick("dew_point_2m", before_idx), _pick("dew_point_2m", after_idx), weight)
+        rh = _lerp_optional(
+            _pick("relative_humidity_2m", before_idx),
+            _pick("relative_humidity_2m", after_idx),
+            weight,
+        )
+        wind = _lerp_optional(_pick("wind_speed_10m", before_idx), _pick("wind_speed_10m", after_idx), weight)
+        precip = _lerp_optional(_pick("precipitation", before_idx), _pick("precipitation", after_idx), weight)
+        c_before = _pick("weather_code", before_idx)
+        c_after = _pick("weather_code", after_idx)
+        # Preserve fog WMO code if either bracketing hour signals fog
+        if c_before in (45, 48):
+            raw_code = c_before
+        elif c_after in (45, 48):
+            raw_code = c_after
+        else:
+            raw_code = _pick("weather_code", best_idx)
+    else:
+        vis = visibility(best_idx)
+        temp = _pick("temperature_2m", best_idx)
+        dew = _pick("dew_point_2m", best_idx)
+        rh = _pick("relative_humidity_2m", best_idx)
+        wind = _pick("wind_speed_10m", best_idx)
+        precip = _pick("precipitation", best_idx)
+        raw_code = _pick("weather_code", best_idx)
+
+    return WeatherSnapshot(
+        visibility_m=round(float(vis), 1) if vis is not None else None,
+        temperature_c=round(float(temp), 1) if temp is not None else None,
+        dew_point_c=round(float(dew), 1) if dew is not None else None,
+        humidity_pct=round(float(rh), 1) if rh is not None else None,
+        wind_speed_kmh=round(float(wind), 1) if wind is not None else None,
+        precipitation_mm=round(float(precip), 2) if precip is not None else None,
+        weather_code=int(raw_code) if raw_code is not None else None,
+        forecast_hour_iso=parsed_times[best_idx].isoformat().replace("+00:00", "Z"),
+        data_status=effective_status,
+        visibility_hours=samples,
+        fetched_at_iso=fetched_at_iso,
+        source_name=source_name,
+    )
+
+
+class OpenMeteoClient:
+    """Batched Open-Meteo client with span-verified caching and stale fallback."""
+
+    def __init__(
+        self,
+        cache: WeatherCacheBackend | None = None,
+        http_client_factory: Callable[[], httpx.Client] | None = None,
+    ) -> None:
+        self.settings = get_settings()
+        self.cache = cache or WeatherCacheBackend()
+        self._http_client_factory = http_client_factory or (
+            lambda: httpx.Client(timeout=8.0)
+        )
+
+    def fetch_hourly_series(
+        self,
+        coordinates: list[tuple[float, float]],
+        start_dt: datetime,
+        end_dt: datetime,
+    ) -> list[dict[str, Any]]:
+        """Fetch hourly forecast payloads for each coordinate, verifying cached time span."""
+        now_utc = datetime.now(timezone.utc)
+        now_epoch = int(now_utc.timestamp())
+        start_utc = (
+            start_dt.astimezone(timezone.utc)
+            if start_dt.tzinfo
+            else start_dt.replace(tzinfo=timezone.utc)
+        )
+        end_utc = (
+            end_dt.astimezone(timezone.utc)
+            if end_dt.tzinfo
+            else end_dt.replace(tzinfo=timezone.utc)
+        )
+
+        # Open-Meteo forecast horizon check (~16 days ahead, up to 2 days past)
+        if start_utc > now_utc + timedelta(days=15) or end_utc < now_utc - timedelta(days=2):
+            return [
+                {
+                    "hourly": {},
+                    "data_status": "OUT_OF_RANGE",
+                    "fetched_at_iso": now_utc.isoformat().replace("+00:00", "Z"),
+                    "source_name": "Open-Meteo",
+                }
+                for _ in coordinates
+            ]
+
+        date_bucket = f"gfs-ifs-v1_{start_utc.strftime('%Y-%m-%d')}_{end_utc.strftime('%Y-%m-%d')}"
+        results: list[dict[str, Any] | None] = [None] * len(coordinates)
+        missing_indices: list[int] = []
+
+        for idx, (lat, lng) in enumerate(coordinates):
+            cached = self.cache.get(_grid_key(lat, lng), date_bucket)
+            if (
+                cached
+                and cached.get("ttlEpoch", 0) > now_epoch
+                and _hourly_covers_span(cached.get("hourly", {}), start_utc, end_utc)
+            ):
+                results[idx] = {
+                    "hourly": cached["hourly"],
+                    "data_status": "CACHED",
+                    "fetched_at_iso": cached["fetchedAtIso"],
+                    "source_name": "Open-Meteo",
+                }
+            else:
+                missing_indices.append(idx)
+
+        def fetch_batch(start):
+            self._fetch_missing_batch(
+                coordinates=coordinates,
+                missing_indices=missing_indices[start:start+20],
+                date_bucket=date_bucket,
+                start_utc=start_utc,
+                end_utc=end_utc,
+                now_utc=now_utc,
+                results=results,
+            )
+
+        # Workers fill disjoint indexes in the original waypoint order.
+        if len(missing_indices) > 20:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(fetch_batch, range(0, len(missing_indices), 20)))
+        elif missing_indices:
+            fetch_batch(0)
+
+        return [
+            item
+            if item is not None
+            else {
+                "hourly": {},
+                "data_status": "UNAVAILABLE",
+                "fetched_at_iso": now_utc.isoformat().replace("+00:00", "Z"),
+                "source_name": "Open-Meteo",
+            }
+            for item in results
+        ]
+
+    def _fetch_missing_batch(
+        self,
+        coordinates: list[tuple[float, float]],
+        missing_indices: list[int],
+        date_bucket: str,
+        start_utc: datetime,
+        end_utc: datetime,
+        now_utc: datetime,
+        results: list[dict[str, Any] | None],
+    ) -> None:
+        lats = ",".join(f"{coordinates[i][0]:.4f}" for i in missing_indices)
+        lngs = ",".join(f"{coordinates[i][1]:.4f}" for i in missing_indices)
+        params = {
+            "latitude": lats,
+            "longitude": lngs,
+            "hourly": HOURLY_FIELDS,
+            "models": ",".join(MODELS),
+            "timezone": "UTC",
+            "start_date": (start_utc - timedelta(hours=3)).strftime("%Y-%m-%d"),
+            "end_date": (end_utc + timedelta(hours=6)).strftime("%Y-%m-%d"),
+        }
+        now_iso = now_utc.isoformat().replace("+00:00", "Z")
+        ttl_epoch = int(
+            (now_utc + timedelta(minutes=self.settings.weather_cache_ttl_minutes)).timestamp()
+        )
+
+        try:
+            with self._http_client_factory() as client:
+                for attempt in range(2):
+                    resp = client.get(self.settings.open_meteo_base_url, params=params)
+                    if not attempt and resp.status_code in (400,422):
+                        params.pop("models")
+                        continue
+                    resp.raise_for_status()
+                    payload = resp.json()
+                    items = payload if isinstance(payload, list) else [payload]
+                    if len(items)!=len(missing_indices):
+                        raise ValueError("Unexpected number of Open-Meteo locations")
+                    forecasts = [split_models(item) for item in items]
+                    def has_visibility(h):
+                        return any(v is not None for m in h.get("_models",{"default":h}).values()
+                                   for v in m.get("visibility") or [])
+                    if not attempt and not any(map(has_visibility,forecasts)):
+                        params.pop("models")
+                        continue
+                    break
+            for pos, orig_idx in enumerate(missing_indices):
+                hourly = forecasts[pos]
+                lat, lng = coordinates[orig_idx]
+                self.cache.put(
+                    _grid_key(lat, lng),
+                    date_bucket,
+                    {
+                        "hourly": hourly,
+                        "fetchedAtIso": now_iso,
+                        "fetchedEpoch": int(now_utc.timestamp()),
+                        "ttlEpoch": ttl_epoch,
+                    },
+                    ttl_epoch=ttl_epoch,
+                )
+                results[orig_idx] = {
+                    "hourly": hourly,
+                    "data_status": "LIVE",
+                    "fetched_at_iso": now_iso,
+                    "source_name": "Open-Meteo",
+                }
+        except Exception as exc:
+            logger.warning("Open-Meteo request failed, attempting stale cache fallback: %s", exc)
+            stale_cutoff = int(
+                (now_utc - timedelta(hours=self.settings.weather_stale_max_hours)).timestamp()
+            )
+            for orig_idx in missing_indices:
+                lat, lng = coordinates[orig_idx]
+                cached = self.cache.get(_grid_key(lat, lng), date_bucket)
+                if (
+                    cached
+                    and cached.get("fetchedEpoch", 0) >= stale_cutoff
+                    and _hourly_covers_span(cached.get("hourly", {}), start_utc, end_utc)
+                ):
+                    results[orig_idx] = {
+                        "hourly": cached["hourly"],
+                        "data_status": "STALE_CACHE",
+                        "fetched_at_iso": cached["fetchedAtIso"],
+                        "source_name": "Open-Meteo",
+                    }
+                else:
+                    results[orig_idx] = {
+                        "hourly": {},
+                        "data_status": "UNAVAILABLE",
+                        "fetched_at_iso": now_iso,
+                        "source_name": "Open-Meteo",
+                    }
+
+
+class MetNoClient:
+    """Secondary free forecast provider via MET Norway Locationforecast 2.0 (CC BY 4.0)."""
+
+    def __init__(
+        self,
+        cache: WeatherCacheBackend | None = None,
+        http_client_factory: Callable[[], httpx.Client] | None = None,
+    ) -> None:
+        self.cache = cache or WeatherCacheBackend()
+        self._http_client_factory = http_client_factory or (
+            lambda: httpx.Client(timeout=4.0, headers={"User-Agent": MET_NO_USER_AGENT})
+        )
+
+    def fetch_point_forecast(
+        self,
+        lat: float,
+        lng: float,
+        target_dt: datetime,
+    ) -> dict[str, Any]:
+        """Fetch nearest MET Norway forecast details (including fog_area_fraction)."""
+        now_utc = datetime.now(timezone.utc)
+        now_iso = now_utc.isoformat().replace("+00:00", "Z")
+        target_utc = (
+            target_dt.astimezone(timezone.utc)
+            if target_dt.tzinfo
+            else target_dt.replace(tzinfo=timezone.utc)
+        )
+        cache_bucket = f"metno_{target_utc.strftime('%Y-%m-%d')}"
+        cached = self.cache.get(_grid_key(lat, lng), cache_bucket)
+
+        timeseries: list[dict[str, Any]] = []
+        status = "LIVE"
+        fetched_at = now_iso
+
+        if cached and cached.get("ttlEpoch", 0) > int(now_utc.timestamp()):
+            timeseries = cached.get("hourly", {}).get("timeseries", [])
+            status = "CACHED"
+            fetched_at = cached.get("fetchedAtIso", now_iso)
+        else:
+            try:
+                with self._http_client_factory() as client:
+                    resp = client.get(
+                        MET_NO_URL,
+                        params={"lat": round(lat, 4), "lon": round(lng, 4)},
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                timeseries = data.get("properties", {}).get("timeseries", [])
+                ttl_epoch = int((now_utc + timedelta(minutes=45)).timestamp())
+                self.cache.put(
+                    _grid_key(lat, lng),
+                    cache_bucket,
+                    {
+                        "hourly": {"timeseries": timeseries},
+                        "fetchedAtIso": now_iso,
+                        "fetchedEpoch": int(now_utc.timestamp()),
+                        "ttlEpoch": ttl_epoch,
+                    },
+                    ttl_epoch=ttl_epoch,
+                )
+            except Exception as exc:
+                logger.info("MET Norway secondary fetch skipped/unavailable: %s", exc)
+                return {
+                    "dataStatus": "UNAVAILABLE",
+                    "sourceName": "MET Norway",
+                    "fetchedAtIso": now_iso,
+                    "fogAreaFraction": None,
+                    "lowCloudPct": None,
+                    "humidityPct": None,
+                    "dewPointC": None,
+                    "temperatureC": None,
+                }
+
+        if not timeseries:
+            return {
+                "dataStatus": "UNAVAILABLE",
+                "sourceName": "MET Norway",
+                "fetchedAtIso": fetched_at,
+                "fogAreaFraction": None,
+                "lowCloudPct": None,
+                "humidityPct": None,
+                "dewPointC": None,
+                "temperatureC": None,
+            }
+
+        best = min(
+            timeseries,
+            key=lambda item: abs((_parse_utc_hour(item["time"]) - target_utc).total_seconds()),
+        )
+        gap_hours = abs((_parse_utc_hour(best["time"]) - target_utc).total_seconds()) / 3600.0
+        if gap_hours > 6.0:
+            return {
+                "dataStatus": "OUT_OF_RANGE",
+                "sourceName": "MET Norway",
+                "fetchedAtIso": fetched_at,
+                "fogAreaFraction": None,
+                "lowCloudPct": None,
+                "humidityPct": None,
+                "dewPointC": None,
+                "temperatureC": None,
+            }
+
+        details = best.get("data", {}).get("instant", {}).get("details", {})
+        return {
+            "dataStatus": status,
+            "sourceName": "MET Norway",
+            "fetchedAtIso": fetched_at,
+            "forecastTimeIso": best["time"],
+            "fogAreaFraction": details.get("fog_area_fraction"),
+            "lowCloudPct": details.get("cloud_area_fraction_low"),
+            "humidityPct": details.get("relative_humidity"),
+            "dewPointC": details.get("dew_point_temperature"),
+            "temperatureC": details.get("air_temperature"),
+            "windSpeedKmh": (
+                round(float(details["wind_speed"]) * 3.6, 1)
+                if details.get("wind_speed") is not None
+                else None
+            ),
+        }

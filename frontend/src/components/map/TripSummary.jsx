@@ -1,0 +1,97 @@
+import { Clock, Eye, MapPin, CloudFog, Info, AlertTriangle, ChevronDown } from 'lucide-react';
+import { formatIstTime } from '../../utils/istTime';
+import { warningDetails, riskSummary, modelValue } from './forecastLayers';
+
+const colours = [
+  'text-teal-700 dark:text-teal-300','text-amber-700 dark:text-amber-300',
+  'text-orange-700 dark:text-orange-300','text-red-700 dark:text-red-300'
+];
+const usable = p => p && !['STALE_CACHE','OUT_OF_RANGE','UNAVAILABLE'].includes(p.dataStatus)
+  && Number.isFinite(p.visibilityMeters) && p.visibilityMeters>=0;
+
+export function tripHighlight(route, visibility, hi) {
+  const points=route.points || [];
+  const valid=points.filter(p=>usable(p) && (visibility || Number.isFinite(p.riskScore)));
+  if(!valid.length) return null;
+  const best=valid.reduce((prev,p)=>(visibility ? p.visibilityMeters<prev.visibilityMeters : p.riskScore>prev.riskScore) ? p : prev);
+  const band=Math.min(3,Math.max(0,Math.floor(best.riskScore/25)));
+  const names=hi?['कम','मध्यम','ज़्यादा','गंभीर']:['Low','Moderate','High','Severe'];
+  const distance=hi?'किमी':'km';
+  const m=best.visibilityMeters;
+  const value=visibility ? (m>=1000 ? Number((m/1000).toFixed(2))+' '+distance : Math.round(m)+(hi?' मी':' m')) : names[band];
+  const segments=route.segments || [];
+  const atPeak=s=>s && usable(points[s.fromIndex]) && usable(points[s.toIndex]) &&
+    Number.isFinite(s.riskScore) && s.riskScore===best.riskScore;
+  const i=visibility ? -1 : segments.findIndex(atPeak);
+  let start=best, end=best;
+  if(i>=0){
+    start=points[segments[i].fromIndex];
+    let j=i;
+    while(atPeak(segments[j+1]) && segments[j].toIndex===segments[j+1].fromIndex) j++;
+    end=points[segments[j].toIndex];
+  }
+  const location=(start===end ? best.distanceKm : start.distanceKm+'–'+end.distanceKm)+' '+distance;
+  const time=start.etaIso && Number.isFinite(Date.parse(start.etaIso)) ? formatIstTime(start.etaIso).toUpperCase()+' IST' : '—';
+  return {value,location,time,band,partial:valid.length<points.length};
+}
+
+function Metric({icon:Icon,label,value,tone=''}) {
+  return <div className="min-w-0">
+    <dt className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+      <Icon size={15} aria-hidden="true" className="shrink-0"/>{label}
+    </dt>
+    <dd className={'mt-1 text-base font-bold tabular-nums sm:text-lg '+tone}>{value}</dd>
+  </div>;
+}
+
+export function TripSummary({route,hi,layer}) {
+  if(!route) return null;
+  const visibility=layer==='visibility';
+  const h=tripHighlight(route,visibility,hi);
+  const s=route.summary || {}, c=s.modelCounts, pts=route.points || [];
+  const tr=(en,hindi)=>hi?hindi:en;
+  const split=pts.find(p=>p.modelCheck==='SPLIT');
+  const warning=s.officialWarningActive;
+  const messages=[];
+  if(route.isMockRoute) messages.push(tr('Demo route with approximate distances.','डेमो मार्ग की दूरी अनुमानित है।'));
+  if(warning) messages.push(tr('Official warning for part of this trip.','यात्रा के कुछ हिस्से के लिए आधिकारिक चेतावनी है।'));
+  if(h?.partial) messages.push(tr('Some sections have no fresh forecast.','कुछ हिस्सों का ताज़ा पूर्वानुमान उपलब्ध नहीं है।'));
+  if(!['LIVE','CACHED'].includes(s.warningStatus)) messages.push(tr('Official warnings could not be fully checked.','सभी आधिकारिक चेतावनियों की जाँच नहीं हो पाई।'));
+  if(pts.some(p=>p.signals?.includes('NEARBY_LOW'))) messages.push(tr('Visibility may drop below 1 km near your arrival time.','पहुँचने के समय के आसपास दृश्यता 1 किमी से कम हो सकती है।'));
+  if(s.forecastAgreement==='CONFLICTING_SOURCES'||s.forecastAgreement==='MOISTURE_CAUTION')
+    messages.push(tr('Local fog is possible even where the forecast looks clear.','साफ़ मौसम के अनुमान के बावजूद कहीं-कहीं कोहरा हो सकता है।'));
+  if(split) messages.push(tr('Dark rings mark places where forecasts differ.','काले घेरे उन जगहों पर हैं जहाँ पूर्वानुमान अलग हैं।'));
+  if(!messages.length) messages.push(tr('Fog can vary locally. Check again before leaving.','कहीं-कहीं कोहरा हो सकता है। निकलने से पहले फिर जाँचें।'));
+  const Icon=warning?AlertTriangle:Info;
+  return <section className="mt-4 text-slate-900 dark:text-slate-100">
+    <div aria-live="polite">
+      {h ? <dl className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3">
+        <div className="col-span-2 sm:col-span-1"><Metric icon={visibility?Eye:CloudFog}
+          label={visibility?tr('Lowest forecast visibility','सबसे कम अनुमानित दृश्यता'):tr('Highest forecast fog risk','कोहरे का सबसे ज़्यादा अनुमानित जोखिम')}
+          value={h.value} tone={visibility?'':colours[h.band]}/></div>
+        <Metric icon={MapPin} label={tr('Distance from start','शुरुआत से दूरी')} value={h.location}/>
+        <Metric icon={Clock} label={tr('Expected arrival there','वहाँ पहुँचने का समय')} value={h.time}/>
+      </dl> : <p className="font-semibold">{tr('No current forecast for this route','इस मार्ग का ताज़ा पूर्वानुमान उपलब्ध नहीं है')}</p>}
+    </div>
+    <div className={'mt-3 flex items-start gap-2 rounded-lg px-3 py-2 text-sm '+(warning?'bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-100':'bg-slate-50 text-slate-700 dark:bg-navy-800 dark:text-slate-200')} role={warning?'alert':'status'}>
+      <Icon size={16} className="mt-0.5 shrink-0" aria-hidden="true"/>
+      <div className="min-w-0 flex-1 break-words">{messages.join(' ')}{' '}
+        <a className="font-semibold underline underline-offset-2" href="https://mausam.imd.gov.in/responsive/districtWiseWarning.php" target="_blank" rel="noreferrer">{tr('Check IMD warnings','IMD चेतावनी देखें')}</a>
+        {warning && s.officialWarnings?.map((w,i)=>w.headline && <p key={i} className="mt-1 font-medium">{w.headline}</p>)}
+      </div>
+    </div>
+    <details className="group mt-2 text-xs leading-5 text-slate-600 dark:text-slate-300">
+      <summary className="inline-flex cursor-pointer items-center gap-1 py-1 font-semibold text-teal-700 dark:text-teal-300">
+        {tr('How this forecast was calculated','यह अनुमान कैसे लगाया गया')}<ChevronDown size={14} className="group-open:rotate-180"/>
+      </summary>
+      <div className="space-y-1 pt-1">
+        <p>{tr('Each section uses the higher risk and lower visibility at its ends. If several sections tie, the first stretch is shown. These forecasts cannot confirm road conditions.','हर हिस्से के दोनों सिरों में से ज़्यादा जोखिम और कम दृश्यता दिखाई जाती है। बराबर जोखिम होने पर पहला हिस्सा दिखता है। सड़क की वास्तविक स्थिति अलग हो सकती है।')}</p>
+        {c && <p>{tr('Locations with both forecasts','दोनों पूर्वानुमान उपलब्ध')} (GFS + IFS) · {c.SAME_BAND+c.SPLIT}/{pts.length} · {tr('Different risk levels or fog signals','अलग जोखिम या कोहरे के संकेत')} · {c.SPLIT} · {tr('One forecast','एक पूर्वानुमान')} · {c.SINGLE}</p>}
+        {split && <p>{tr('First difference','पहला अंतर')} · {split.distanceKm} km · GFS {modelValue(split,'GFS')} / IFS {modelValue(split,'IFS')}</p>}
+        {!visibility && <p>{riskSummary(route,hi)}</p>}
+        <p>{warningDetails(s,hi)}</p>
+        <p>{tr('National bulletins may miss local warnings. Select a map point for its forecast.','राष्ट्रीय बुलेटिन में स्थानीय चेतावनियाँ छूट सकती हैं। पूर्वानुमान के लिए नक्शे पर बिंदु चुनें।')}</p>
+      </div>
+    </details>
+  </section>;
+}

@@ -1,0 +1,33 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: FogShield local hackathon demo. For sam local only.
+Resources:
+  FogShieldPlanner:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: function/
+      Runtime: python3.13
+      Handler: app.handler
+      MemorySize: 512
+      Timeout: 90
+      Environment:
+        Variables:
+          FOGSHIELD_ENV: local
+          FOGSHIELD_OSRM_URL: https://router.project-osrm.org
+          AWS_EC2_METADATA_DISABLED: 'true'
+      Events:
+        Search:
+          Type: Api
+          Properties:
+            Path: /api/locations/search
+            Method: GET
+        Analyze:
+          Type: Api
+          Properties:
+            Path: /api/routes/analyze
+            Method: POST
+        Demo:
+          Type: Api
+          Properties:
+            Path: /api/sam-demo
+            Method: GET
