@@ -53,6 +53,7 @@ export function TripSummary({route,hi,layer}) {
   const split=pts.find(p=>p.modelCheck==='SPLIT');
   const warning=s.officialWarningActive;
   const messages=[];
+  if(!h) messages.push(tr('Fog risk unknown. Try again later.','कोहरे का जोखिम अज्ञात है। बाद में फिर कोशिश करें।'));
   if(route.isMockRoute) messages.push(tr('Demo route with approximate distances.','डेमो मार्ग की दूरी अनुमानित है।'));
   if(warning) messages.push(tr('Official warning for part of this trip.','यात्रा के कुछ हिस्से के लिए आधिकारिक चेतावनी है।'));
   if(h?.partial) messages.push(tr('Some sections have no fresh forecast.','कुछ हिस्सों का ताज़ा पूर्वानुमान उपलब्ध नहीं है।'));
@@ -65,6 +66,10 @@ export function TripSummary({route,hi,layer}) {
   const Icon=warning?AlertTriangle:Info;
   return <section className="mt-4 text-slate-900 dark:text-slate-100">
     <div aria-live="polite">
+      {route.isMockRoute && <p className="mb-3 rounded-lg bg-amber-100 p-3 font-semibold text-amber-950">
+        {tr('Demo only · Road directions unavailable. The path, distances and times are approximate. Do not use for travel decisions.','केवल डेमो · सड़क मार्ग उपलब्ध नहीं है। रास्ता, दूरी और समय अनुमानित हैं। इनके आधार पर यात्रा का निर्णय न लें।')}
+      </p>}
+      {h?.partial && <p className="mb-2 font-semibold">{tr('Partial forecast · Only available sections are shown.','अधूरा पूर्वानुमान · केवल उपलब्ध हिस्से दिखाए गए हैं।')}</p>}
       {h ? <dl className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3">
         <div className="col-span-2 sm:col-span-1"><Metric icon={visibility?Eye:CloudFog}
           label={visibility?tr('Lowest forecast visibility','सबसे कम अनुमानित दृश्यता'):tr('Highest forecast fog risk','कोहरे का सबसे ज़्यादा अनुमानित जोखिम')}

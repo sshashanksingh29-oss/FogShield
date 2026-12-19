@@ -3,6 +3,22 @@
 from __future__ import annotations
 
 import logging
+import os
+import time
+from email.utils import parsedate_to_datetime
+
+_resume_at = 0.0
+
+def _pause_seconds(value):
+    try:
+        seconds = int(value)
+    except (TypeError, ValueError):
+        try:
+            seconds = int(parsedate_to_datetime(value).timestamp() - time.time()) + 1
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            seconds = 300
+    return max(60, seconds)
+
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -300,7 +316,11 @@ class OpenMeteoClient:
             )
 
         # Workers fill disjoint indexes in the original waypoint order.
-        if len(missing_indices) > 20:
+        if os.getenv("FOGSHIELD_SECOND_ROUTER"):
+            # Render serializes analyses. Stop network requests after a 429.
+            for start in range(0, len(missing_indices), 20):
+                fetch_batch(start)
+        elif len(missing_indices) > 20:
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=2) as pool:
                 list(pool.map(fetch_batch, range(0, len(missing_indices), 20)))
@@ -329,6 +349,7 @@ class OpenMeteoClient:
         now_utc: datetime,
         results: list[dict[str, Any] | None],
     ) -> None:
+        global _resume_at
         lats = ",".join(f"{coordinates[i][0]:.4f}" for i in missing_indices)
         lngs = ",".join(f"{coordinates[i][1]:.4f}" for i in missing_indices)
         params = {
@@ -346,9 +367,15 @@ class OpenMeteoClient:
         )
 
         try:
+            if time.monotonic() < _resume_at:
+                raise RuntimeError("Open-Meteo cooldown")
             with self._http_client_factory() as client:
                 for attempt in range(2):
                     resp = client.get(self.settings.open_meteo_base_url, params=params)
+                    if resp.status_code == 429 and os.getenv("FOGSHIELD_SECOND_ROUTER"):
+                        _resume_at = time.monotonic() + _pause_seconds(resp.headers.get("Retry-After"))
+                        logger.warning("Open-Meteo 429. Pausing for %d seconds", _resume_at-time.monotonic())
+                        raise RuntimeError("Open-Meteo cooldown")
                     if not attempt and resp.status_code in (400,422):
                         params.pop("models")
                         continue
@@ -386,7 +413,8 @@ class OpenMeteoClient:
                     "source_name": "Open-Meteo",
                 }
         except Exception as exc:
-            logger.warning("Open-Meteo request failed, attempting stale cache fallback: %s", exc)
+            if time.monotonic() >= _resume_at:
+                logger.warning("Forecast unavailable: %s", type(exc).__name__)
             stale_cutoff = int(
                 (now_utc - timedelta(hours=self.settings.weather_stale_max_hours)).timestamp()
             )

@@ -39,18 +39,26 @@ export function RouteMap({
     visibility: hi ? 'पूर्वानुमानित दृश्यता' : 'Forecast visibility',
 
   };
+  const [mapFailed,setMapFailed] = useState(false);
   const lastRoute = useRef(null);
 
   useEffect(() => {
     if (!containerRef.current) return undefined;
 
-    const map = new maplibregl.Map({
+    let map;
+    try {
+    map = new maplibregl.Map({
       container: containerRef.current,
       style: OPEN_RASTER_STYLE,
       center: [77.5, 28.1],
       zoom: 6.5,
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    } catch {
+      map?.remove();
+      setMapFailed(true);
+      return;
+    }
     mapRef.current = map;
 
     return () => {
@@ -264,7 +272,8 @@ export function RouteMap({
         <TripSummary route={current} layer={layer} hi={hi}/>
       </div>
       <div className="relative">
-      <div ref={containerRef} className="h-[360px] w-full lg:h-[430px]" />
+      {mapFailed ? <p className="p-4">{hi?'मैप उपलब्ध नहीं है। नीचे यात्रा विवरण देखें।':'Map unavailable in this browser. Trip details are still shown.'}</p> :
+        <div ref={containerRef} className="h-[360px] w-full lg:h-[430px]" />}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-4 py-2.5 text-xs dark:border-navy-700 dark:bg-navy-900">
         <div className="flex flex-wrap items-center gap-3">

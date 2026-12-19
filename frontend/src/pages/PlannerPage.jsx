@@ -211,7 +211,9 @@ function RoadPlanner() {
             <VisibilityChart points={selectedRoute?.points || []} />
           </div>
 
-          {selectedRoute?.isPrimary && <DepartureWindowCompare
+          {selectedRoute?.isPrimary && !selectedRoute.isMockRoute &&
+            selectedRoute.points?.length > 0 && selectedRoute.points.every(p =>
+              ['LIVE','CACHED'].includes(p.dataStatus) && Number.isFinite(p.visibilityMeters)) && <DepartureWindowCompare
             windows={analysis.departureComparison || []}
             recommended={analysis.recommendedDeparture}
             onPickDepartureIso={handlePickDeparture}

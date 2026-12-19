@@ -64,6 +64,13 @@ class RoadGeoProvider(MockGeoProvider):
             return self._route(base, origin, destination, include_alternatives)
         import logging
         import time
+        key = (origin["lat"], origin["lng"], destination["lat"], destination["lng"], include_alternatives)
+        cache = type(self)._roads
+        now = time.monotonic()
+        if key in cache and cache[key][0] > now:
+            return cache[key][1]
+        if now < type(self)._retry:
+            return self._preview(origin, destination)
         for url in (base, os.environ["FOGSHIELD_SECOND_ROUTER"]):
             try:
                 if url != base:
@@ -71,13 +78,39 @@ class RoadGeoProvider(MockGeoProvider):
                     if delay > 0:
                         time.sleep(delay)
                     type(self)._last_backup = time.monotonic()
-                return self._route(url, origin, destination, include_alternatives)
+                result = self._route(url, origin, destination, include_alternatives)
+                if len(cache) >= 8:
+                    cache.pop(next(iter(cache)))
+                cache[key] = (time.monotonic() + 1800, result)
+                return result
             except ValueError as err:
                 cause = err.__cause__
                 status = getattr(getattr(cause, "response", None), "status_code", None)
-                logging.warning("Routing %s failed: %s status=%s",
-                                httpx.URL(url).host, type(cause).__name__, status)
-        raise ValueError("Both road routing services are unavailable. Please try again later.")
+                logging.warning("Routing %s failed: %s status=%s detail=%.180s",
+                                httpx.URL(url).host, type(cause).__name__, status, str(cause))
+        type(self)._retry = time.monotonic() + 60
+        return self._preview(origin, destination)
+
+    _roads = {}
+    _retry = 0
+
+    @staticmethod
+    def _preview(origin, destination):
+        # Never invent a road from a straight line or the generic curved fixture.
+        from src.common.mock_routes import _match_corridor_key
+        start, end = [p["label"].split(",")[0] for p in (origin, destination)]
+        if {start, end} == {"New Delhi", "Kanpur"}:
+            # Illustrative corridor via Agra, Etawah and Auraiya, not navigation.
+            points = [(28.6139,77.209), (28.5355,77.391), (28.352,77.529),
+                      (28.055,77.61), (27.785,77.685), (27.4924,77.745),
+                      (27.1767,78.0081), (27.16,78.4), (27.10,78.59),
+                      (26.78,79.02), (26.47,79.51), (26.37,79.95), (26.4499,80.3319)]
+            return [dict(routeId="preview-delhi-kanpur", name="Demo via Agra and Etawah",
+                         isPrimary=True, isMockRoute=True, distanceKm=515, durationMinutes=480,
+                         coordinates=points if start=="New Delhi" else points[::-1])]
+        if _match_corridor_key(start,end)[0]:
+            return get_mock_routes(origin,destination,False)
+        raise ValueError("Road service offline. No saved route for this pair. Try New Delhi to Kanpur for a demo.")
 
     def _route(self, base, origin, destination, include_alternatives):
         endpoints = ";".join(f"{float(p['lng']):.6f},{float(p['lat']):.6f}"
