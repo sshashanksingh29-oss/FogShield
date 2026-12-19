@@ -1,8 +1,21 @@
-// Run only inside the disposable Docker build stage.
+// Applied only in the disposable Render build.
 import {readFileSync,writeFileSync} from 'node:fs';
 const path='src/pages/PlannerPage.jsx';
 const source=readFileSync(path,'utf8').replaceAll('\r\n','\n');
 const demo=source.replace(/  useEffect\(\(\) => \{\n    runAnalysis\(\);[^]*?\n  \}, \[\]\);/,'')
-  .replace(/        \{analysis && \(\n          <button[^]*?onClick=\{handleSaveRoute\}[^]*?<\/button>\n        \)\}/,'');
-if(demo.includes('onClick={handleSaveRoute}') || demo.includes('    runAnalysis();')) throw Error('Review public planner changes');
+  .replace(/  const handleSaveRoute = async[^]*?  const selectedRoute =/, `  const handleSaveRoute = () => {
+    try {
+      const key='fogshield_public_saved';
+      const list=JSON.parse(localStorage.getItem(key)||'[]');
+      const id=JSON.stringify([origin.lat,origin.lng,destination.lat,destination.lng]);
+      localStorage.setItem(key, JSON.stringify([{id,origin,destination},...list.filter(r=>r.id!==id)]));
+      setSavedNotice(true);
+    } catch {setError(lang==='hi'?'सहेजा नहीं जा सका':'Unable to save in this browser.');}
+  };
+  const selectedRoute =`)
+  .replace("t('planner.saveRouteBtn')","lang==='hi'?'मार्ग सहेजें':'Save route'")
+  .replace("t('planner.savedSuccess')","lang==='hi'?'इस ब्राउज़र में सहेजा गया।':'Saved in this browser.'");
+if(demo.includes('apiClient.createJourney') || demo.includes('    runAnalysis();') || !demo.includes('fogshield_public_saved')) throw Error('Review planner changes');
 writeFileSync(path,demo);
+const side='src/components/layout/Sidebar.jsx';
+writeFileSync(side,readFileSync(side,'utf8').replace('Open-Meteo + AWS SAM','Open-Meteo + WeatherAPI.com').replace('Zero-cost winter travel visibility guidance prototype.','Public demo · Render').replace('lg:static','lg:sticky lg:top-0 lg:h-screen shrink-0 overflow-y-auto'));

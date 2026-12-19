@@ -16,6 +16,13 @@ SOURCE = "WeatherAPI.com"
 _cache = {}
 _lock = Lock()
 _resume = 0.0
+# Process-local guardrail. Restarts clear this counter, so the provider's
+# own quota and backoff remain authoritative.
+_day = None
+_calls = 0
+DAILY_LIMIT = 3000
+ROUTE_LIMIT = 72
+
 # httpx INFO includes query parameters, including the provider key.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
@@ -44,14 +51,18 @@ def parse(data):
 
 
 def lookup(client, key, q, deadline):
-    global _resume
+    global _resume, _day, _calls
     with _lock:
         now = time.monotonic()
         cached = _cache.get(q)
         if cached and cached[0] > now:
             return dict(cached[1], data_status="CACHED")
-        if now < _resume or now >= deadline:
+        today = datetime.now(timezone.utc).date()
+        if _day != today:
+            _day, _calls = today, 0
+        if now < _resume or now >= deadline or _calls >= DAILY_LIMIT:
             return None
+        _calls += 1
     try:
         response = client.get("https://api.weatherapi.com/v1/forecast.json",
                               params=dict(key=key, q=q, days=3, aqi="no", alerts="no"),
@@ -96,12 +107,46 @@ def fill(series, samples, deadline):
                and not covers(series[i],p.eta_dt)]
     if not missing:
         return
-    if len(missing)>10:
-        missing = [missing[round(j*(len(missing)-1)/9)] for j in range(10)]
-    with httpx.Client() as client, ThreadPoolExecutor(max_workers=3) as pool:
-        jobs = {i:pool.submit(lookup, client, key, f"{samples[i].lat:.4f},{samples[i].lng:.4f}", deadline)
-                for i in missing}
-        for i, job in jobs.items():
-            item = job.result()
+    # Group duplicate checkpoints and reuse fresh forecasts even when the
+    # request deadline or daily budget prevents further network calls.
+    locations = {}
+    for i in missing:
+        p = samples[i]
+        q = f"{p.lat:.4f},{p.lng:.4f}"
+        locations.setdefault(q, []).append(i)
+
+    def apply(q, item):
+        for i in locations[q]:
             if covers(item, samples[i].eta_dt):
                 series[i] = item
+
+    uncached = []
+    with _lock:
+        now = time.monotonic()
+        hits = {q: _cache[q][1] for q in locations if q in _cache and _cache[q][0] > now}
+    for q in locations:
+        if q in hits:
+            apply(q, dict(hits[q], data_status="CACHED"))
+        else:
+            uncached.append(q)
+    if not uncached or now >= deadline:
+        return
+
+    # Fetch both endpoints first. Bisect the longest remaining gap so
+    # even a short time budget gives coverage across the whole route.
+    n = len(uncached)
+    order = [0, n-1] if n > 1 else [0]
+    gaps = [(0, n-1)]
+    while gaps and len(order) < ROUTE_LIMIT:
+        a,b = max(gaps, key=lambda pair: pair[1]-pair[0])
+        gaps.remove((a,b))
+        if b-a <= 1:
+            break
+        mid = (a+b)//2
+        order.append(mid)
+        gaps.extend([(a,mid),(mid,b)])
+    with httpx.Client() as client, ThreadPoolExecutor(max_workers=5) as pool:
+        jobs = {q:pool.submit(lookup, client, key, q, deadline)
+                for q in (uncached[i] for i in order)}
+        for q, job in jobs.items():
+            apply(q, job.result())

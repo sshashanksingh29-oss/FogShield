@@ -32,6 +32,9 @@ reset_cache = time.monotonic() + 3600
 
 @app.get("/")
 @app.get("/planner")
+@app.get("/dashboard")
+@app.get("/saved")
+@app.get("/hazards")
 def home():
     return FileResponse("dist/index.html", headers={"Cache-Control": "no-cache"})
 
