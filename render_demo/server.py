@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 os.environ.update(FOGSHIELD_ENV="local", AWS_EC2_METADATA_DISABLED="true",
+                  FOGSHIELD_SECOND_ROUTER="https://routing.openstreetmap.de/routed-car",
                   FOGSHIELD_OSRM_URL="https://router.project-osrm.org")
 from src.common.mock_routes import MOCK_PLACES
 from src.handlers import analyze_route, geocode_search

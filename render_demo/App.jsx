@@ -15,6 +15,11 @@ function Demo() {
       <button onClick={toggleTheme}>{theme === 'dark' ? (hi?'लाइट':'Light') : (hi?'डार्क':'Dark')}</button>
     </header>
     <p className="mb-5 text-sm">{hi?'सार्वजनिक डेमो · ये अनुमान हैं। यात्रा से पहले आधिकारिक चेतावनी देखें।':'Public demo · Forecasts are estimates. Check official warnings before travel.'}</p>
+    <p className="mb-4 text-xs">
+      Routing via OSRM and <a className="underline" href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>
+      {' · '}<a className="underline" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
+      {' · '}<a className="underline" href="https://www.openstreetmap.org/fixthemap">Fix the map</a>
+    </p>
     <PlannerPage />
   </main>;
 }

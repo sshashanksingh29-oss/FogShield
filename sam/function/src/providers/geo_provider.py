@@ -60,13 +60,33 @@ class RoadGeoProvider(MockGeoProvider):
 
     def calculate_routes(self, origin, destination, include_alternatives=True):
         base = os.environ["FOGSHIELD_OSRM_URL"].rstrip("/")
+        if not os.getenv("FOGSHIELD_SECOND_ROUTER"):
+            return self._route(base, origin, destination, include_alternatives)
+        import logging
+        import time
+        for url in (base, os.environ["FOGSHIELD_SECOND_ROUTER"]):
+            try:
+                if url != base:
+                    delay = 1.1 - (time.monotonic() - getattr(type(self), "_last_backup", 0))
+                    if delay > 0:
+                        time.sleep(delay)
+                    type(self)._last_backup = time.monotonic()
+                return self._route(url, origin, destination, include_alternatives)
+            except ValueError as err:
+                cause = err.__cause__
+                status = getattr(getattr(cause, "response", None), "status_code", None)
+                logging.warning("Routing %s failed: %s status=%s",
+                                httpx.URL(url).host, type(cause).__name__, status)
+        raise ValueError("Both road routing services are unavailable. Please try again later.")
+
+    def _route(self, base, origin, destination, include_alternatives):
         endpoints = ";".join(f"{float(p['lng']):.6f},{float(p['lat']):.6f}"
                              for p in (origin, destination))
         try:
             response = httpx.get(f"{base}/route/v1/driving/{endpoints}",
                 params={"alternatives": str(include_alternatives).lower(),
                         "geometries": "geojson", "overview": "full", "annotations": "duration"},
-                headers={"User-Agent": "FogShield/1.0 (local student demo)"}, timeout=15)
+                headers={"User-Agent": "FogShield/1.1 (+https://fogshield.onrender.com)"}, timeout=6 if os.getenv("FOGSHIELD_SECOND_ROUTER") else 15)
             response.raise_for_status()
             payload = response.json()
             if payload.get("code") != "Ok" or not payload.get("routes"):
