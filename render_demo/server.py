@@ -70,6 +70,12 @@ def validate(data):
 
 
 class PublicWeather(analyze_route.OpenMeteoClient):
+    def fill_missing_visibility(self, series, samples):
+        from src.engine.weatherapi_backup import fill
+        if not hasattr(self, "backup_deadline"):
+            self.backup_deadline = time.monotonic() + 8
+        fill(series, samples, self.backup_deadline)
+
     def _fetch_missing_batch(self, **kwargs):
         # Share provider rate limits across road and train calculations.
         with weather_lock:
@@ -88,8 +94,11 @@ def calculate(payload):
     # Reuse the HTTPS connection across batches. After the deadline skip further
     # batches in this analysis, retaining the existing stale/missing handling.
     with httpx.Client(timeout=4.0) as client:
-        deadline = now + 16
+        deadline = None
         def session():
+            nonlocal deadline
+            if deadline is None:
+                deadline = time.monotonic() + 16
             if time.monotonic() >= deadline:
                 raise TimeoutError("Weather request budget reached")
             return nullcontext(client)

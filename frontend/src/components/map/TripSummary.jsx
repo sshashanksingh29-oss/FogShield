@@ -52,6 +52,7 @@ export function TripSummary({route,hi,layer}) {
   const tr=(en,hindi)=>hi?hindi:en;
   const split=pts.find(p=>p.modelCheck==='SPLIT');
   const warning=s.officialWarningActive;
+  const backup=pts.filter(p=>usable(p) && p.visibilityModel==='WeatherAPI.com').length;
   const messages=[];
   if(!h) messages.push(tr('Fog risk unknown. Try again later.','कोहरे का जोखिम अज्ञात है। बाद में फिर कोशिश करें।'));
   if(route.isMockRoute) messages.push(tr('Demo route with approximate distances.','डेमो मार्ग की दूरी अनुमानित है।'));
@@ -68,6 +69,10 @@ export function TripSummary({route,hi,layer}) {
     <div aria-live="polite">
       {route.isMockRoute && <p className="mb-3 rounded-lg bg-amber-100 p-3 font-semibold text-amber-950">
         {tr('Demo only · Road directions unavailable. The path, distances and times are approximate. Do not use for travel decisions.','केवल डेमो · सड़क मार्ग उपलब्ध नहीं है। रास्ता, दूरी और समय अनुमानित हैं। इनके आधार पर यात्रा का निर्णय न लें।')}
+      </p>}
+      {backup>0 && <p className="mb-2 text-sm">
+        <a className="underline" href="https://www.weatherapi.com/" target="_blank" rel="noreferrer">WeatherAPI.com</a>
+        {' · '}{backup}/{pts.length} {tr('checkpoints use backup forecasts','स्थानों पर वैकल्पिक पूर्वानुमान')}
       </p>}
       {h?.partial && <p className="mb-2 font-semibold">{tr('Partial forecast · Only available sections are shown.','अधूरा पूर्वानुमान · केवल उपलब्ध हिस्से दिखाए गए हैं।')}</p>}
       {h ? <dl className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3">

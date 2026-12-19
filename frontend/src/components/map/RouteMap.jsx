@@ -212,7 +212,7 @@ export function RouteMap({
             <div>ETA visibility estimate · <strong>${visText}</strong></div>
             <div>GFS · ${modelValue(pt,'GFS')} &nbsp; IFS · ${modelValue(pt,'IFS')}</div>
             <div><strong>${comparisonLabel(pt,hi)}</strong></div>
-            <div>Open-Meteo (IST) · ${hourlyText(pt)}</div>
+            <div>${pt.visibilityModel==='WeatherAPI.com'?'WeatherAPI.com':'Open-Meteo'} (IST) · ${hourlyText(pt)}</div>
             <div>${pt.dataStatus==='STALE_CACHE'?'Stale forecast':pt.dataStatus==='CACHED'?'Cached forecast':'Forecast'} · ${pt.fetchedAtIso?formatIstTime(pt.fetchedAtIso):'—'} IST</div>
             <div>Humidity: ${pt.humidityPct ?? '--'}% · ΔT: ${pt.dewPointSpreadC ?? '--'}°C · Wind: ${pt.windSpeedKmh ?? '--'} km/h</div>
             <div><strong>${pointEvidence(pt,hi)}</strong></div>

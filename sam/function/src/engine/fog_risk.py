@@ -257,7 +257,7 @@ def _evaluate_points_at_offset(
         forecasts = {}
         for name, fields in models.items():
             sample = extract_snapshot_for_time(fields, shifted_eta, series["data_status"],
-                                               series["fetched_at_iso"], "Open-Meteo "+name)
+                                               series["fetched_at_iso"], name if name=="WeatherAPI.com" else "Open-Meteo "+name)
             forecasts[name] = (sample,compute_point_risk(sample))
         complete = {k:v for k,v in forecasts.items() if v[0].visibility_m is not None}
         # Never average away a low-visibility forecast. Keep the inputs of each
@@ -336,9 +336,11 @@ def _summarize_evaluated_points(
 
     incomplete = (len(valid_scores) != len(points) or len(valid_vis) != len(points)
                   or not statuses.issubset({"LIVE", "CACHED"}))
+    providers = {"WeatherAPI.com" if p.get("visibilityModel") == "WeatherAPI.com" else "Open-Meteo"
+                 for p in points if p.get("visibilityMeters") is not None}
     sources_used = [
         {
-            "name": "Open-Meteo",
+            "name": " + ".join(sorted(providers)) or "Open-Meteo",
             "role": "Primary Hourly NWP",
             "status": (
                 "STALE_CACHE"
@@ -461,7 +463,7 @@ def _summarize_evaluated_points(
     factors: list[str] = []
     fog_points = [p for p in points if "FOG_CODE" in p.get("signals",[])]
     if fog_points:
-        factors.append(f"Open-Meteo indicates fog in an hour at or around arrival at {len(fog_points)} checkpoints.")
+        factors.append(f"The forecast indicates fog in an hour at or around arrival at {len(fog_points)} checkpoints.")
     if any("MOISTURE" in p.get("signals",[]) for p in points):
         factors.append("Humidity, dew point and wind favour fog at some checkpoints. Actual visibility may differ.")
     if any("REDUCED_VISIBILITY" in p.get("signals",[]) for p in points):
@@ -578,6 +580,8 @@ def analyze_routes(
                        if met_no_client is not None else None)
             series = weather_client.fetch_hourly_series(
                 coordinates=coords_for_api, start_dt=min_eta, end_dt=max_eta)
+            if hasattr(weather_client, "fill_missing_visibility"):
+                weather_client.fill_missing_visibility(series, sampled)
             secondary_metno = met_job.result() if met_job else None
             if warnings_job:
                 all_warnings, warning_status, warning_fetched_at = warnings_job.result()
