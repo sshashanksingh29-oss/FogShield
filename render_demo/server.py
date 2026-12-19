@@ -3,7 +3,10 @@ import json
 import os
 import time
 from datetime import datetime, timezone, timedelta
+import asyncio
 from threading import Lock
+from contextlib import nullcontext
+import httpx
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -18,8 +21,12 @@ from src.handlers import analyze_route, geocode_search
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/assets", StaticFiles(directory="dist/assets"))
-gate = Lock()
-next_request = 0
+gates = {"road": asyncio.Lock(), "train": asyncio.Lock()}
+weather_lock = Lock()
+cache_lock = Lock()
+pending = {}
+recent = {}
+next_request = {"road": 0, "train": 0}
 reset_cache = time.monotonic() + 3600
 
 
@@ -62,23 +69,71 @@ def validate(data):
     return payload
 
 
+class PublicWeather(analyze_route.OpenMeteoClient):
+    def _fetch_missing_batch(self, **kwargs):
+        # Share provider rate limits across road and train calculations.
+        with weather_lock:
+            return super()._fetch_missing_batch(**kwargs)
+
+
 def calculate(payload):
-    global next_request, reset_cache
-    busy = JSONResponse({"error": "Planner busy. Try again in a few seconds."}, 429)
-    if not gate.acquire(blocking=False):
-        return busy
-    try:
-        now = time.monotonic()
-        if now < next_request:
-            return busy
-        next_request = now + 1.1
-        cache = analyze_route.get_weather_cache()
+    global reset_cache
+    cache = analyze_route.get_weather_cache()
+    now = time.monotonic()
+    with cache_lock:
         if now >= reset_cache or len(cache._store) > 1000:
             cache._store.clear()
             reset_cache = now + 3600
-        return reply(analyze_route.lambda_handler({"body": json.dumps(payload)}))
+
+    # Reuse the HTTPS connection across batches. After the deadline skip further
+    # batches in this analysis, retaining the existing stale/missing handling.
+    with httpx.Client(timeout=4.0) as client:
+        deadline = now + 16
+        def session():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Weather request budget reached")
+            return nullcontext(client)
+
+        weather = PublicWeather(cache=cache, http_client_factory=session)
+        return analyze_route.lambda_handler({"body": json.dumps(payload)}, weather_client=weather)
+
+
+async def produce(key, payload):
+    mode = payload.get("mode", "road")
+    gate = gates[mode]
+    try:
+        try:
+            await asyncio.wait_for(gate.acquire(), timeout=35)
+        except asyncio.TimeoutError:
+            return None
+        try:
+            await asyncio.sleep(max(0, next_request[mode] - time.monotonic()))
+            next_request[mode] = time.monotonic() + 1.1
+            result = await run_in_threadpool(calculate, payload)
+            if result["statusCode"] == 200 and len(result["body"]) <= 1500000:
+                if len(recent) >= 6:
+                    recent.pop(next(iter(recent)))
+                recent[key] = (time.monotonic() + 20, result)
+            return result
+        finally:
+            gate.release()
     finally:
-        gate.release()
+        pending.pop(key, None)
+
+
+async def schedule(payload):
+    # One worker per Render container. Each distinct trip is computed once.
+    key = json.dumps(payload, sort_keys=True)
+    if key in recent and recent[key][0] > time.monotonic():
+        return reply(recent[key][1])
+    if key not in pending:
+        if sum(json.loads(k).get("mode", "road") == payload.get("mode", "road") for k in pending) >= 3:
+            return JSONResponse({"error": "Queue full. Try again in 30 seconds."}, 429)
+        pending[key] = asyncio.create_task(produce(key, payload))
+    result = await asyncio.shield(pending[key])
+    if result is None:
+        return JSONResponse({"error": "Long wait for weather services. Please retry shortly."}, 503)
+    return reply(result)
 
 
 @app.post("/api/routes/analyze")
@@ -92,4 +147,4 @@ async def analyze(request: Request):
         payload = validate(json.loads(raw))
     except (KeyError, ValueError, TypeError, AttributeError, StopIteration, OverflowError, RecursionError):
         return JSONResponse({"error": "Select listed cities and a departure within seven days."}, 400)
-    return await run_in_threadpool(calculate, payload)
+    return await schedule(payload)
