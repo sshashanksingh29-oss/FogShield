@@ -73,6 +73,8 @@ def validate(data):
         raise ValueError
     payload = {"departureIso": when.astimezone(timezone.utc).isoformat(),
                "includeAlternatives": data.get("includeAlternatives", True) is True}
+    if payload["includeAlternatives"] and data.get("phase") in ("main","other"):
+        payload["phase"]=data["phase"]
     for key in ("origin", "destination"):
         point = data[key]
         payload[key] = next(p for p in MOCK_PLACES if
@@ -132,7 +134,7 @@ def calculate(payload):
     cache = analyze_route.get_weather_cache()
     now = time.monotonic()
     with cache_lock:
-        if now >= reset_cache or len(cache._store) > 1000:
+        if now >= reset_cache or len(cache._store) > 420:
             cache._store.clear()
             reset_cache = now + 3600
 

@@ -108,6 +108,7 @@ def _grid_key(lat: float, lng: float) -> str:
     return f"{lat:.4f}_{lng:.4f}"
 
 
+@lru_cache(maxsize=2048)
 def _parse_utc_hour(iso_str: str) -> datetime:
     cleaned = iso_str.replace("Z", "+00:00")
     dt = datetime.fromisoformat(cleaned)
@@ -469,6 +470,23 @@ class OpenMeteoClient:
                     }
 
 
+from threading import Lock
+_met_lock = Lock()
+_met_next = 0.0
+_met_pause = 0.0
+
+def _reserve_met(deadline):
+    global _met_next
+    with _met_lock:
+        now=time.monotonic()
+        start=max(now,_met_next)
+        if now<_met_pause or start>=deadline:
+            return False
+        _met_next=start+0.085
+    if start>now:
+        time.sleep(start-now)
+    return _met_pause<=time.monotonic()<deadline
+
 class MetNoClient:
     """Secondary free forecast provider via MET Norway Locationforecast 2.0 (CC BY 4.0)."""
 
@@ -497,7 +515,9 @@ class MetNoClient:
             if target_dt.tzinfo
             else target_dt.replace(tzinfo=timezone.utc)
         )
-        cache_bucket = f"metno_{target_utc.strftime('%Y-%m-%d')}"
+        global _met_pause
+        bounded = hasattr(self, "route_deadline")
+        cache_bucket = "metno-series-v2" if bounded else f"metno_{target_utc.strftime('%Y-%m-%d')}"
         cached = self.cache.get(_grid_key(lat, lng), cache_bucket)
 
         timeseries: list[dict[str, Any]] = []
@@ -510,15 +530,40 @@ class MetNoClient:
             fetched_at = cached.get("fetchedAtIso", now_iso)
         else:
             try:
+                if bounded and not _reserve_met(self.route_deadline):
+                    return {"dataStatus":"UNAVAILABLE"}
                 with self._http_client_factory() as client:
                     resp = client.get(
                         MET_NO_URL,
+                        **({"timeout":min(2.5,max(.1,self.route_deadline-time.monotonic()))} if bounded else {}),
                         params={"lat": round(lat, 4), "lon": round(lng, 4)},
                     )
+                    if bounded and resp.status_code in (403,429):
+                        with _met_lock:
+                            _met_pause=max(_met_pause,time.monotonic()+_pause_seconds(resp.headers.get("Retry-After")))
                     resp.raise_for_status()
                     data = resp.json()
                 timeseries = data.get("properties", {}).get("timeseries", [])
                 ttl_epoch = int((now_utc + timedelta(minutes=45)).timestamp())
+                if bounded:
+                    # Retain only the fields used by ETA checks and the five-day outlook.
+                    compact=[]
+                    for row in timeseries:
+                        d=row["data"]
+                        details=d["instant"]["details"]
+                        filtered={"instant":{"details":{k:details[k] for k in (
+                            "relative_humidity","air_temperature","dew_point_temperature","wind_speed",
+                            "fog_area_fraction","cloud_area_fraction_low") if k in details}}}
+                        for period in ("next_1_hours","next_6_hours"):
+                            if period in d:
+                                filtered[period]={"summary":d[period].get("summary",{})}
+                        compact.append({"time":row["time"],"data":filtered})
+                    timeseries=compact
+                    if resp.headers.get("Expires"):
+                        try:
+                            ttl_epoch=max(ttl_epoch,int(parsedate_to_datetime(resp.headers["Expires"]).timestamp()))
+                        except (ValueError,TypeError,OverflowError):
+                            pass
                 self.cache.put(
                     _grid_key(lat, lng),
                     cache_bucket,

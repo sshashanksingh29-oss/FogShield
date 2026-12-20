@@ -55,8 +55,7 @@ export function legend(layer,hi) {
     'linear-gradient(90deg,'+a+','+b+')',labels[i]+' '+lo+(i===3?'–':'–<')+high]);
 }
 
-export const limitedColor = '#B34679';
-export const single = p => p.modelCheck==='SINGLE' || p.visibilityModel==='WeatherAPI.com';
+export const single = p => p.modelCheck==='SINGLE' || (!p.modelCheck && p.visibilityModel==='WeatherAPI.com');
 export const limitedLow = p => !p.warningAtEta && Number.isFinite(p.riskScore) && p.riskScore<25 &&
   Number.isFinite(p.visibilityMeters) && !['STALE_CACHE','UNAVAILABLE','OUT_OF_RANGE'].includes(p.dataStatus) &&
   (single(p) || p.modelCheck==='SPLIT' || p.signals?.some(k=>['MIST','MET_FOG','MET_MOISTURE','AIRPORT_CAUTION'].includes(k)));
@@ -73,7 +72,7 @@ export function forecastColor(layer,a,b=a) {
   }
   if (pair.some(p=>p.warningAtEta)) return '#7E22CE';
   if (pair.some(p=>['STALE_CACHE','UNAVAILABLE','OUT_OF_RANGE'].includes(p.dataStatus) || !Number.isFinite(p.visibilityMeters) || !Number.isFinite(p.riskScore))) return unknown;
-  if (Math.max(a.riskScore,b.riskScore)<25 && pair.some(limitedLow)) return limitedColor;
+
   return riskShade(Math.max(a.riskScore,b.riskScore));
 }
 

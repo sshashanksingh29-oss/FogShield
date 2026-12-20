@@ -131,6 +131,16 @@ _client = httpx.Client(limits=httpx.Limits(max_keepalive_connections=10, keepali
 # cooldown are still checked per call under the same lock.
 _workers = ThreadPoolExecutor(max_workers=8)
 
+def needs_check(item,eta):
+    if not covers(item,eta):
+        return True
+    hourly=item["hourly"]
+    models=hourly.get("_models") or {"Best match":hourly}
+    if SOURCE in models:
+        return False
+    return sum(extract_snapshot_for_time(m,eta,item["data_status"],item["fetched_at_iso"]).visibility_m
+               is not None for m in models.values())<2
+
 def fill(series, samples, deadline):
     key = os.getenv("WEATHERAPI_KEY","").strip()
     if not key:
@@ -138,9 +148,11 @@ def fill(series, samples, deadline):
     today = datetime.now(IST).date()
     missing = [i for i,p in enumerate(samples)
                if 0 <= (p.eta_dt.astimezone(IST).date()-today).days < 7
-               and not covers(series[i],p.eta_dt)]
+               and needs_check(series[i],p.eta_dt)]
     if not missing:
         return
+    # Missing visibility takes precedence over optional second opinions.
+    required={i for i in missing if not covers(series[i],samples[i].eta_dt)}
     # Group duplicate checkpoints and reuse fresh forecasts even when the
     # request deadline or daily budget prevents further network calls.
     locations = {}
@@ -195,6 +207,9 @@ def fill(series, samples, deadline):
         mid = (a+b)//2
         order.append(mid)
         gaps.extend([(a,mid),(mid,b)])
+    order.sort(key=lambda i: not any(j in required for j in locations[uncached[i]]))
+    if not required:
+        deadline=min(deadline,time.monotonic()+2.5)
     from concurrent.futures import wait
     jobs = {_workers.submit(lookup, _client, key, uncached[i], deadline, horizon(uncached[i])): uncached[i]
             for i in order}

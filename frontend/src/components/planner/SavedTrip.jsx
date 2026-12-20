@@ -16,7 +16,7 @@ export function snapshot(route,departureIso){
     demo:!!route.isMockRoute,band:risk?.band,peak:risk?.location,visibility:vis?.value,
     outlook:s.outlook,warning:!!s.officialWarningActive,early:!!s.early,
     partial:!!(risk?.partial||vis?.partial),
-    limited:s.canShowAllClear===false || (route.points||[]).some(p=>single(p)||p.modelCheck==='SPLIT')
+    limited:!!(s.early||risk?.partial||vis?.partial||route.isMockRoute) || (route.points||[]).some(p=>single(p)||p.modelCheck==='SPLIT')
   };
 }
 function Metric({icon:Icon,title,value}){

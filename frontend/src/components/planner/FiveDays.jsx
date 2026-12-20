@@ -29,6 +29,6 @@ export function FiveDays({hi,date,days,onPick,disabled}){
         </button>
       })}
     </div>
-    {days?.length>0&&<p className="mt-1 text-xs">{hi?'चुने हुए समय पर मार्ग की शुरुआत, बीच और अंत का अनुमान। विस्तृत जाँच के लिए तारीख चुनें।':'Early signs at the start, middle and end for this departure time. Select a date for a full check.'}</p>}
+    {days?.length>0&&<p className="mt-1 text-xs">{hi?'चुने हुए समय पर मार्ग का प्रारंभिक अनुमान। विस्तृत जाँच के लिए तारीख चुनें।':'Early outlook along the route for this departure time. Select a date for a full check.'}</p>}
   </div>
 }

@@ -55,11 +55,12 @@ function RoadPlanner() {
   const [error, setError] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
 
+  const [comparison,setComparison] = useState('');
   const revision = useRef(0);
   function resetResult() {
     revision.current++;
     setAnalysis(null);
-    setSavedNotice(false);
+    setSavedNotice(false); setComparison('');
     setLoading(false);
     setError('');
   }
@@ -73,18 +74,29 @@ function RoadPlanner() {
       setAnalysis(null);
       setLoading(true);
       setError('');
-      setSavedNotice(false);
+      setSavedNotice(false); setComparison('');
       try {
         const depIso = customIso || istInputToUtcIso(departureLocal);
-        const res = await apiClient.analyzeRoute({
-          origin,
-          destination,
-          departureIso: depIso,
-          includeAlternatives,
-        });
+        const request={origin,destination,departureIso:depIso,includeAlternatives};
+        const res=await apiClient.analyzeRoute(includeAlternatives?{...request,phase:'main'}:request);
         if (revision.current !== id) return;
         setAnalysis(res);
         setSelectedRouteId(res.routes?.[0]?.routeId || null);
+        if(includeAlternatives && res.additionalRoutes){
+          setLoading(false);
+          setComparison('loading');
+          try {
+            const other=await apiClient.analyzeRoute({...request,phase:'other'});
+            if(revision.current!==id) return;
+            if(other.routes?.length){
+              setAnalysis({...res,routes:[...res.routes,...other.routes],
+                hazardsOnCorridor:[...new Map([...(res.hazardsOnCorridor||[]),...(other.hazardsOnCorridor||[])].map(h=>[h.hazardId||JSON.stringify(h),h])).values()]});
+              setComparison('');
+            } else setComparison('failed');
+          } catch {
+            if(revision.current===id) setComparison('failed');
+          }
+        }
       } catch (err) {
         if (revision.current !== id) return;
         setError(err.message || 'Unable to analyze route.');
@@ -199,6 +211,9 @@ function RoadPlanner() {
 
       {!loading && analysis && (
         <div className="space-y-6">
+          {comparison && <p role="status" className="text-sm">{comparison==='loading'
+            ? (lang==='hi'?'वैकल्पिक मार्ग की जाँच हो रही है…':'Checking the alternative route…')
+            : (lang==='hi'?'वैकल्पिक मार्ग उपलब्ध नहीं है।':'Alternative unavailable. Showing the main route.')}</p>}
           <RouteMap
             routes={analysis.routes}
             selectedRouteId={selectedRouteId}

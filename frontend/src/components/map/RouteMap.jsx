@@ -1,5 +1,5 @@
 import { TripSummary } from './TripSummary';
-import { limitedColor, limitedLow, forecastColor, legend, pointEvidence } from './forecastLayers';
+import { limitedLow, forecastColor, legend, pointEvidence } from './forecastLayers';
 import { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -225,6 +225,7 @@ export function RouteMap({
         el.style.width = isEnd ? '16px' : '11px';
         el.style.height = isEnd ? '16px' : '11px';
         el.style.backgroundColor = markerColor;
+        if(layer==='risk' && limitedLow(pt)) el.style.borderStyle='dashed';
         if (pt.modelCheck==='SPLIT') el.style.boxShadow='0 0 0 2px #0f172a';
         if (layer==='risk' && pt.visibilityMeters!=null && Number.isFinite(pt.riskScore)) {
           el.title = (limitedLow(pt)?(hi?'सीमित भरोसा · ':'Limited confidence · '):'') + pt.distanceKm+' km · '+pt.riskScore+'/100 · '+pt.band;
@@ -315,7 +316,7 @@ export function RouteMap({
         <div className="flex flex-wrap items-center gap-3">
           {layer==='risk' && current?.points?.some(limitedLow) &&
             <span className="inline-flex items-center gap-1.5 font-semibold">
-              <span className="h-3 w-7 rounded-full" style={{background:limitedColor}}/>
+              <span className="h-3 w-3 rounded-full border-2 border-dashed border-white bg-teal-700 ring-1 ring-slate-400"/>
               {hi?'कम अंक · सीमित भरोसा':'Low score · Limited confidence'}
             </span>}
           {current?.points?.some(p=>p.airport?.caution) && <span className="inline-flex items-center gap-1.5 font-semibold">

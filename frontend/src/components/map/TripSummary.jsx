@@ -52,7 +52,7 @@ export function TripSummary({route,hi,layer}) {
   const h=layer==='visibility'?vis:risk;
   const valid=pts.filter(usable);
   const split=pts.some(p=>p.modelCheck==="SPLIT");
-  const limited=split||s.canShowAllClear===false||valid.some(single)||valid.length<pts.length||route.isMockRoute;
+  const limited=split||s.early||valid.some(single)||valid.length<pts.length||route.isMockRoute;
   const early=s.outlook && s.outlook!=='MISSING';
   const caution=["MOISTURE_CAUTION","CONFLICTING_SOURCES"].includes(s.forecastAgreement)||pts.some(p=>p.airport?.caution||p.signals?.some(k=>['MET_FOG','MET_MOISTURE','FOG_CODE','MIST'].includes(k)));
   return <section className="mt-3 text-slate-900 dark:text-slate-100" aria-live="polite">
@@ -72,6 +72,10 @@ export function TripSummary({route,hi,layer}) {
       <p className="text-sm">{tr('Detailed visibility is unavailable. Check again closer to departure.','दृश्यता उपलब्ध नहीं है। यात्रा से पहले फिर जाँचें।')}</p>
     </div>:<strong>{tr('No current forecast for this route','मार्ग का पूर्वानुमान उपलब्ध नहीं है')}</strong>}
     <div className="mt-3 text-sm text-slate-700 dark:text-slate-200">
+      {Number.isInteger(s.weatherChecks)&&<p className="mb-1 text-xs">
+        {tr('Visibility','दृश्यता')} {s.visibilityChecks}/{pts.length} · {tr('Extra fog checks','अतिरिक्त कोहरा जाँच')} {s.weatherChecks}/{pts.length}
+        {valid.some(single)&&tr(' · One visibility source at '+valid.filter(single).length+' points',' · '+valid.filter(single).length+' स्थानों पर दृश्यता का एक स्रोत')}
+      </p>}
       {h&&limited&&<span>{tr('Limited confidence. ','सीमित भरोसा। ')}</span>}
       {h&&h.partial&&<span>{tr('Some sections have no fresh forecast. ','कुछ हिस्सों का ताज़ा अनुमान नहीं है। ')}</span>}
       {h&&split&&<span>{tr("Forecasts differ. ","पूर्वानुमानों में अंतर है। ")}</span>}

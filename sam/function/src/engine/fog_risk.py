@@ -612,6 +612,24 @@ def _summarize_evaluated_points(
     }
 
 
+def route_checks(points, limit=32):
+    """Use actual sample positions, prioritising both ends, then the widest gaps."""
+    if not points:
+        return []
+    order=[0]
+    if len(points)>1:
+        order.append(len(points)-1)
+    gaps=[(0,len(points)-1)]
+    while gaps and len(order)<limit:
+        a,b=max(gaps,key=lambda x:x[1]-x[0])
+        gaps.remove((a,b))
+        if b-a<2:
+            break
+        i=(a+b+1)//2
+        order.append(i)
+        gaps.extend([(a,i),(i,b)])
+    return [points[i] for i in order]
+
 def analyze_routes(
     routes: list[dict[str, Any]],
     departure_dt: datetime,
@@ -663,10 +681,14 @@ def analyze_routes(
                     return check
             except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError):
                 return None
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        import time
+        detailed = bool(station_jobs) and isinstance(met_no_client,MetNoClient)
+        if detailed:
+            met_no_client.route_deadline=time.monotonic()+3.5
+        with ThreadPoolExecutor(max_workers=9 if detailed else 4) as pool:
             warnings_job = (pool.submit(warning_provider.fetch_active_fog_warnings)
                             if route_idx == 0 and warning_provider is not None else None)
-            anchors = (mid_point,sampled[0],sampled[-1]) if station_jobs else (mid_point,)
+            anchors = route_checks(sampled) if detailed else ((mid_point,sampled[0],sampled[-1]) if station_jobs else (mid_point,))
             met_jobs = {p.index:pool.submit(met_at,p) for p in anchors} if met_no_client is not None else {}
             series = weather_client.fetch_hourly_series(
                 coordinates=coords_for_api, start_dt=min_eta, end_dt=max_eta)
@@ -720,7 +742,9 @@ def analyze_routes(
             summary["airportFeed"] = "UNAVAILABLE" if taf is None else "CHECKED"
             if not route.get("isMockRoute"):
                 summary["verification"] = station_check.audit(evaluated_points,station_check.stations(obs,"metar",now),now)
-        # Use the three existing forecast series. No extra provider requests.
+        summary["weatherChecks"]=sum("metCheck" in p for p in evaluated_points)
+        summary["visibilityChecks"]=len([p for p in evaluated_points if p.get("dataStatus") in ("LIVE","CACHED") and p.get("visibilityMeters") is not None])
+        # Reuse the loaded series for other dates.
         if station_jobs and isinstance(met_no_client,MetNoClient):
             def outlook_for(delta):
                 values=[]
@@ -741,7 +765,7 @@ def analyze_routes(
                     return "WEAK"
                 if "POSSIBLE" in values:
                     return "POSSIBLE"
-                if all(v=="WEAK" for v in values):
+                if values and all(v=="WEAK" for v in values):
                     return "WEAK"
                 return "UNCERTAIN" if any(values) else "MISSING"
             summary["outlook"]=outlook_for(timedelta())
@@ -774,7 +798,7 @@ def analyze_routes(
             }
         )
 
-        if route_idx == 0 and not route.get("railSamples"):
+        if route_idx == 0 and not route.get("railSamples") and route.get("isPrimary",True):
             for offset in departure_offsets:
                 candidate_dep = utc_dep + timedelta(hours=offset)
                 if offset != 0 and candidate_dep < now_utc - timedelta(minutes=30):

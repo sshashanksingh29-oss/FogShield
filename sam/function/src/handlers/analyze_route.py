@@ -71,6 +71,15 @@ def lambda_handler(
             include_alternatives=include_alternatives,
         )
 
+        phase=body.get("phase") if include_alternatives else None
+        more=len(routes)>1
+        if phase=="main":
+            routes=routes[:1]
+        elif phase=="other":
+            if not more:
+                return api_response(200,{"routes":[]})
+            routes=routes[1:]
+
         # Fetch active community hazards inside route corridor bounding box first
         all_lats = [lat for r in routes for lat, _ in r["coordinates"]]
         all_lngs = [lng for r in routes for _, lng in r["coordinates"]]
@@ -108,6 +117,7 @@ def lambda_handler(
                 "origin": origin,
                 "destination": destination,
                 "hazardsOnCorridor": hazards,
+                "additionalRoutes": phase=="main" and more,
                 **analysis,
             },
         )
