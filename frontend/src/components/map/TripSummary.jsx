@@ -58,7 +58,7 @@ export function TripSummary({route,hi,layer}) {
   const peak=h?Math.max(...measured.map(p=>p.riskScore??0)):null;
   const mist=measured.some(p=>p.signals?.includes('MIST'));
   const singleCount=measured.filter(single).length;
-  const limited=singleCount>0 || s.canShowAllClear===false || split || route.isMockRoute || mist ||
+  const limited=pts.some(p=>p.airport?.caution||p.signals?.some(k=>k==="MET_FOG"||k==="MET_MOISTURE")) || singleCount>0 || s.canShowAllClear===false || split || route.isMockRoute || mist ||
     h?.partial || !['LIVE','CACHED'].includes(s.warningStatus) || warning ||
     measured.some(p=>p.modelCheck!=='SAME_BAND');
   const confidence=limited?tr('Limited','सीमित'):tr('Models agree','मॉडल सहमत हैं');
@@ -71,9 +71,17 @@ export function TripSummary({route,hi,layer}) {
   const near=pts.find(p=>p.airport?.caution)||pts.find(p=>p.airport?.mist)||pts.find(p=>p.airport);
   const air=near?.airport, audit=s.verification;
   const met=pts.filter(p=>p.metCheck).length;
-  if(air?.caution) messages.push(tr('A nearby airport forecast includes possible fog or visibility below 1 km.','पास के हवाई अड्डे पर कोहरा या 1 किमी से कम दृश्यता संभव है।'));
-  if(has('MET_FOG')) messages.push(tr('MET Norway indicates possible fog along the route.','MET Norway के अनुसार रास्ते में कोहरा संभव है।'));
-  else if(has('MET_MOISTURE')) messages.push(tr('MET Norway forecasts high humidity and light wind.','MET Norway के अनुसार नमी अधिक और हवा हल्की हो सकती है।'));
+  const showAir=!!air?.caution;
+  const context=showAir||has('MET_FOG')||has('MET_MOISTURE');
+  const airportDetail=air && <p>{tr('Airport forecast','हवाई अड्डे का पूर्वानुमान')} · {air.station} · {air.km} km {tr('from checkpoint','स्थान से दूर')} · {near.etaIst}
+        {air.conditional && tr(' · Temporary or conditional',' · अस्थायी या सशर्त')}
+        {air.mist && tr(' · Mist',' · धुंध')}
+        {air.metres!=null && <> · {air.atLeast?'≥':'≈'}{air.metres} m</>}
+        {' · '}{tr('Airport conditions can differ from the road or railway.','सड़क या रेल मार्ग पर मौसम अलग हो सकता है।')}</p>;
+  const headline=warning?tr('Official warning active','आधिकारिक चेतावनी जारी है'):
+    has('MET_FOG')|| (showAir && has('MET_MOISTURE'))?tr('Local fog possible','स्थानीय कोहरा संभव है'):
+    showAir?tr('Reduced visibility possible nearby','आसपास कम दृश्यता संभव है'):
+    tr('Humid air and light wind','अधिक नमी और हल्की हवा');
   if(has('COOLING')) messages.push(tr('The forecast shows moist air cooling toward the dew point in light wind.','हल्की हवा में नम हवा का तापमान ओसांक के करीब पहुँच सकता है।'));
   if(mist) messages.push(tr('Mist is forecast near a checkpoint.','मार्ग पर धुंध का अनुमान है।'));
   if(!h) messages.push(tr('Fog risk unknown. Try again later.','कोहरे का जोखिम अज्ञात है। बाद में फिर कोशिश करें।'));
@@ -82,7 +90,7 @@ export function TripSummary({route,hi,layer}) {
   if(h?.partial) messages.push(tr('Some sections have no fresh forecast.','कुछ हिस्सों का ताज़ा पूर्वानुमान उपलब्ध नहीं है।'));
   if(!['LIVE','CACHED'].includes(s.warningStatus)) messages.push(tr('Official warnings could not be fully checked.','सभी आधिकारिक चेतावनियों की जाँच नहीं हो पाई।'));
   if(pts.some(p=>p.signals?.includes('NEARBY_LOW'))) messages.push(tr('Visibility may drop below 1 km near your arrival time.','पहुँचने के समय के आसपास दृश्यता 1 किमी से कम हो सकती है।'));
-  if(s.forecastAgreement==='CONFLICTING_SOURCES'||s.forecastAgreement==='MOISTURE_CAUTION')
+  if(!context && (s.forecastAgreement==='CONFLICTING_SOURCES'||s.forecastAgreement==='MOISTURE_CAUTION'))
     messages.push(tr('Local fog is possible even where the forecast looks clear.','साफ़ मौसम के अनुमान के बावजूद कहीं-कहीं कोहरा हो सकता है।'));
   if(split) messages.push(tr('Dark rings mark places where forecasts differ.','काले घेरे उन जगहों पर हैं जहाँ पूर्वानुमान अलग हैं।'));
   if(!messages.length) messages.push(tr('Fog can vary locally. Check again before leaving.','कहीं-कहीं कोहरा हो सकता है। निकलने से पहले फिर जाँचें।'));
@@ -92,6 +100,12 @@ export function TripSummary({route,hi,layer}) {
       {route.isMockRoute && <p className="mb-3 rounded-lg bg-amber-100 p-3 font-semibold text-amber-950">
         {tr('Demo only · Road directions unavailable. The path, distances and times are approximate. Do not use for travel decisions.','केवल डेमो · सड़क मार्ग उपलब्ध नहीं है। रास्ता, दूरी और समय अनुमानित हैं। इनके आधार पर यात्रा का निर्णय न लें।')}
       </p>}
+      {(context||warning) && <div className={'mb-3 rounded-lg border-l-4 p-3 text-sm '+(warning?'border-red-600 bg-red-50 text-red-950 dark:bg-red-950 dark:text-red-100':'border-amber-600 bg-amber-50 text-amber-950 dark:bg-amber-950 dark:text-amber-100')}>
+        <h3 className="mb-1 flex items-center gap-2 text-lg font-bold"><AlertTriangle size={18}/>{headline}</h3>
+        {showAir && <><p>{tr('A nearby airport forecasts possible fog or visibility below 1 km.','पास के हवाई अड्डे पर कोहरा या 1 किमी से कम दृश्यता संभव है।')}</p>{airportDetail}</>}
+        {has('MET_FOG')?<p>{tr('MET Norway indicates possible fog along the route.','MET Norway के अनुसार रास्ते में कोहरा संभव है।')}</p>:
+         has('MET_MOISTURE') && <p>{tr('MET Norway forecasts high humidity and light wind.','MET Norway के अनुसार नमी अधिक और हवा हल्की हो सकती है।')}</p>}
+      </div>}
       {h && <p className="mb-2 text-sm">
         {measured.length}/{pts.length} {tr('checkpoints with visibility','स्थानों की दृश्यता मिली')}
         {' · '}{tr('Lowest visibility','न्यूनतम दृश्यता')} {lowest>=1000?(lowest/1000).toFixed(2)+' km':Math.round(lowest)+' m'}
@@ -104,7 +118,7 @@ export function TripSummary({route,hi,layer}) {
       {h?.partial && <p className="mb-2 font-semibold">{tr('Partial forecast · Only available sections are shown.','अधूरा पूर्वानुमान · केवल उपलब्ध हिस्से दिखाए गए हैं।')}</p>}
       {h ? <dl className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3">
         <div className="col-span-2 sm:col-span-1"><Metric icon={visibility?Eye:CloudFog}
-          label={visibility?tr('Lowest forecast visibility','सबसे कम अनुमानित दृश्यता'):tr('Peak model fog risk','मॉडल का अधिकतम कोहरा जोखिम')}
+          label={visibility?tr('Lowest forecast visibility','सबसे कम अनुमानित दृश्यता'):tr('Route model only · Peak risk','केवल मार्ग मॉडल · अधिकतम जोखिम')}
           value={h.value} tone={visibility?'':limited && h.band===0?'text-slate-800 dark:text-slate-100':colours[h.band]}/></div>
         <Metric icon={MapPin} label={tr('Distance from start','शुरुआत से दूरी')} value={h.location}/>
         <Metric icon={Clock} label={tr('Expected arrival there','वहाँ पहुँचने का समय')} value={h.time}/>
@@ -128,11 +142,7 @@ export function TripSummary({route,hi,layer}) {
         {tr('Weather checks','मौसम की जाँच')} · MET Norway {met}/{Math.min(3,pts.length)} · {air?air.station:tr('No matching airport forecast','हवाई अड्डे का उपयुक्त अनुमान नहीं मिला')}
       </summary>
       <p>{tr('MET Norway checks the start, midpoint and end within 30 minutes of arrival.','MET Norway से शुरुआत, मध्य और अंत में पहुँचने के 30 मिनट के भीतर के अनुमान जाँचे जाते हैं।')}</p>
-      {air?<p>{tr('Airport forecast','हवाई अड्डे का पूर्वानुमान')} · {air.station} · {air.km} km {tr('from checkpoint','स्थान से दूर')} · {near.etaIst}
-        {air.conditional && tr(' · Temporary or conditional',' · अस्थायी या सशर्त')}
-        {air.mist && tr(' · Mist',' · धुंध')}
-        {air.metres!=null && <> · {air.atLeast?'≥':'≈'}{air.metres} m</>}
-        {' · '}{tr('Airport conditions can differ from the road or railway.','सड़क या रेल मार्ग पर मौसम अलग हो सकता है।')}</p>:
+      {air?(showAir?null:airportDetail):
         <p>{s.airportFeed==='UNAVAILABLE'?tr('Airport feed unavailable.','हवाई अड्डे का डेटा उपलब्ध नहीं है।'):tr('No airport forecast matched within 20 km at arrival.','आगमन के समय 20 किमी के भीतर कोई उपयुक्त अनुमान नहीं मिला।')}</p>}
       {audit && <p>{tr('Server-wide visibility comparisons since restart','सर्वर फिर शुरू होने से अब तक की दृश्यता तुलना')} · {audit.count}
         {audit.count>0 && <> · {tr('Mean absolute error','औसत निरपेक्ष त्रुटि')} {audit.maeM} m
@@ -155,3 +165,5 @@ export function TripSummary({route,hi,layer}) {
     </details>
   </section>;
 }
+
+

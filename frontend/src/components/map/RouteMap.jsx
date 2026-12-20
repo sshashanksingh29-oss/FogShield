@@ -229,9 +229,14 @@ export function RouteMap({
         if (layer==='risk' && pt.visibilityMeters!=null && Number.isFinite(pt.riskScore)) {
           el.title = (limitedLow(pt)?(hi?'सीमित भरोसा · ':'Limited confidence · '):'') + pt.distanceKm+' km · '+pt.riskScore+'/100 · '+pt.band;
         }
+        if (pt.airport?.caution) {
+          el.style.outline='3px solid #b45309';
+          el.style.outlineOffset=pt.modelCheck==='SPLIT'?'3px':'1px';
+          el.title+=' · '+pointEvidence(pt,hi);
+        }
         el.setAttribute(
           'aria-label',
-          `Waypoint ${idx + 1}: ${limitedLow(pt)?"Limited confidence · ":""} ${pt.band} risk, visibility ${pt.visibilityMeters ?? 'unknown'} meters`
+          `Waypoint ${idx + 1}: ${limitedLow(pt)?"Limited confidence · ":""} ${pt.band} risk, visibility ${pt.visibilityMeters ?? 'unknown'} meters` + (pt.airport?.caution?' · '+pointEvidence(pt,hi):'')
         );
 
         const etaLabel = formatIstTime(pt.etaIso);
@@ -317,6 +322,10 @@ export function RouteMap({
               <span className="h-3 w-7 rounded-full" style={{background:limitedColor}}/>
               {hi?'कम अंक · सीमित भरोसा':'Low score · Limited confidence'}
             </span>}
+          {current?.points?.some(p=>p.airport?.caution) && <span className="inline-flex items-center gap-1.5 font-semibold">
+            <span className="h-3 w-3 rounded-full border-2 border-amber-700"/>
+            {hi?'पास के हवाई अड्डे पर कम दृश्यता या कोहरा संभव':'Nearby airport fog or visibility caution'}
+          </span>}
           {legend(layer,hi).map(([color,label])=>
             <span key={label} className="inline-flex items-center gap-1.5">
               <span className={layer!=='visibility'?'h-3 w-7 rounded-full':'h-3 w-3 rounded-full'} style={{background:color}}/>{layer==='risk'?label.split(' ')[0]:label}
