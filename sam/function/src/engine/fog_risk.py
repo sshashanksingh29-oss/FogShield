@@ -136,13 +136,19 @@ def score_compound(
 
 def compute_point_risk(snapshot: WeatherSnapshot) -> dict[str, Any]:
     """Compute transparent rule-based point risk from a WeatherSnapshot."""
-    if snapshot.data_status in ("UNAVAILABLE", "OUT_OF_RANGE"):
+    # A missing distance cannot establish low risk. Only retain a
+    # weather-only estimate with explicit fog or strong formation evidence.
+    evidence = score_persistence(snapshot.temperature_c, snapshot.dew_point_c,
+                                 snapshot.humidity_pct, snapshot.wind_speed_kmh)
+    if snapshot.data_status in ("UNAVAILABLE", "OUT_OF_RANGE", "STALE_CACHE") or (
+            snapshot.visibility_m is None and snapshot.weather_code not in (45,48)
+            and evidence < 70):
         return {
             "riskScore": None,
             "band": "UNKNOWN",
             "color": "#64748B",
             "label": "Forecast Unavailable",
-            "dataQuality": snapshot.data_status,
+            "dataQuality": "UNAVAILABLE" if snapshot.data_status in ("LIVE","CACHED") else snapshot.data_status,
             "fogFormationPotential": "UNKNOWN",
             "dewPointSpreadC": None,
             "components": {
@@ -153,12 +159,12 @@ def compute_point_risk(snapshot: WeatherSnapshot) -> dict[str, Any]:
         }
 
     vis_score, vis_missing = score_visibility(snapshot.visibility_m)
-    pers_score = score_persistence(
-        snapshot.temperature_c,
-        snapshot.dew_point_c,
-        snapshot.humidity_pct,
-        snapshot.wind_speed_kmh,
-    )
+    pers_score = evidence
+    # Extend the visibility contribution smoothly through the 1–10 km
+    # range. The tail alone stays in the low band. App heuristic only.
+    if not vis_missing and snapshot.visibility_m > 1000:
+        vis_score = round(_curve(snapshot.visibility_m,
+            ((1000,25),(3000,11),(5000,5),(10000,0))), 1)
     comp_score = score_compound(
         snapshot.weather_code,
         snapshot.precipitation_mm,
@@ -170,7 +176,7 @@ def compute_point_risk(snapshot: WeatherSnapshot) -> dict[str, Any]:
         quality = "ESTIMATED"
     else:
         weighted = round(0.60 * vis_score + 0.25 * pers_score + 0.15 * comp_score, 1)
-        quality = "STALE" if snapshot.data_status == "STALE_CACHE" else "EXACT"
+        quality = "EXACT"
 
     # Keep explicit forecast evidence from being diluted by the weighted average.
     # These are app display thresholds, not IMD severity or probability estimates.
@@ -178,6 +184,9 @@ def compute_point_risk(snapshot: WeatherSnapshot) -> dict[str, Any]:
     if not vis_missing:
         # Avoid a step down at exactly 1 km. Preserve the existing visibility scale.
         weighted = max(weighted, vis_score)
+    if snapshot.mist and not vis_missing and snapshot.visibility_m <= 5000:
+        # Explicit mist plus reduced range warrants a caution floor.
+        weighted = max(weighted, 25)
     if not vis_missing and snapshot.visibility_m < 1000:
         signals.append("REDUCED_VISIBILITY")
     if not vis_missing and snapshot.visibility_m>=1000 and any(
@@ -267,11 +276,11 @@ def _evaluate_points_at_offset(
         snap,risk = usable[risk_model]
         vis_model = min(complete,key=lambda k:complete[k][0].visibility_m) if complete else risk_model
         vis_snap = usable[vis_model][0]
-        risk["signals"] = sorted({signal for _,r in forecasts.values() for signal in r.get("signals",[])})
+        risk = {**risk, "signals": sorted({signal for _,r in forecasts.values() for signal in r.get("signals",[])})}
         def category(sample):
             return sum(sample.visibility_m < limit for limit in (1000,500,200)), sample.weather_code in (45,48)
         # Retain an explicit fog forecast even if that model has no distance.
-        if complete and "FOG_CODE" in risk["signals"] and risk["riskScore"]<25:
+        if complete and "FOG_CODE" in risk["signals"] and risk["riskScore"] is not None and risk["riskScore"]<25:
             risk_model = next(k for k,(_,r) in forecasts.items() if "FOG_CODE" in r.get("signals",[]))
             snap = forecasts[risk_model][0]
             risk = {**forecasts[risk_model][1], **classify_risk_band(25), "riskScore":25,
@@ -328,7 +337,8 @@ def _summarize_evaluated_points(
     official_warnings = official_warnings or []
     community_hazards = [h for h in community_hazards or [] if not h.get("isMockData")]
     valid_scores = [p["riskScore"] for p in points if p["riskScore"] is not None]
-    valid_vis = [p["visibilityMeters"] for p in points if p["visibilityMeters"] is not None]
+    valid_vis = [p["visibilityMeters"] for p in points
+                 if p["visibilityMeters"] is not None and p.get("dataStatus") in ("LIVE","CACHED")]
     statuses = {p["dataStatus"] for p in points}
 
     met_fog_fraction = secondary_metno.get("fogAreaFraction") if secondary_metno else None
@@ -462,6 +472,8 @@ def _summarize_evaluated_points(
             advisory_status = "CAUTION_MIXED_SIGNALS"
     factors: list[str] = []
     fog_points = [p for p in points if "FOG_CODE" in p.get("signals",[])]
+    if any("MIST" in p.get("signals",[]) for p in points):
+        factors.append("Mist forecast near arrival. Mist can reduce visibility without dense fog.")
     if fog_points:
         factors.append(f"The forecast indicates fog in an hour at or around arrival at {len(fog_points)} checkpoints.")
     if any("MOISTURE" in p.get("signals",[]) for p in points):
@@ -469,11 +481,11 @@ def _summarize_evaluated_points(
     if any("REDUCED_VISIBILITY" in p.get("signals",[]) for p in points):
         factors.append("Forecast visibility falls below 1 km. Fog is one possible cause.")
     if min_vis is not None:
-        min_point = next(p for p in points if p["visibilityMeters"] == min_vis)
+        min_point = next(p for p in points if p["visibilityMeters"] == min_vis and p.get("dataStatus") in ("LIVE","CACHED"))
         factors.append(
             f"Minimum forecast visibility: {int(round(min_vis))} m at km {min_point['distanceKm']}"
         )
-    if worst_point["humidityPct"] is not None and worst_point["humidityPct"] >= 80:
+    if worst_point["humidityPct"] is not None and worst_point["humidityPct"] >= 80 and worst_point["dewPointSpreadC"] is not None:
         factors.append(
             f"Relative humidity {int(round(worst_point['humidityPct']))}% with "
             f"{worst_point['dewPointSpreadC']}°C dew-point spread"

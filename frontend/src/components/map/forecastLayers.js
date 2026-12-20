@@ -73,6 +73,7 @@ export function forecastColor(layer,a,b=a) {
 export function pointEvidence(p,hi=false) {
   const words=[];
   if (p.warningAtEta) words.push(hi?'आधिकारिक चेतावनी':'Official warning at ETA');
+  if (p.signals?.includes('MIST')) words.push(hi?'धुंध का अनुमान':'Mist forecast near ETA');
   if (p.signals?.includes('FOG_CODE')) words.push(hi?'कोहरे का पूर्वानुमान':'Fog forecast near ETA');
   if (p.signals?.includes('REDUCED_VISIBILITY')) words.push(hi?'कम दृश्यता':'Reduced visibility');
   if (p.signals?.includes('NEARBY_LOW')) words.push(hi?'पास के घंटे में दृश्यता 1 किमी से कम':'Adjacent hour below 1 km');

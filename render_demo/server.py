@@ -10,6 +10,7 @@ from contextlib import nullcontext
 import httpx
 
 from fastapi import FastAPI, Request
+from starlette.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -21,6 +22,7 @@ from src.common.mock_routes import MOCK_PLACES
 from src.handlers import analyze_route, geocode_search
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(GZipMiddleware, minimum_size=2048, compresslevel=1)
 app.mount("/assets", StaticFiles(directory="dist/assets"))
 gates = {"road": asyncio.Lock(), "train": asyncio.Lock()}
 weather_lock = Lock()
@@ -37,6 +39,9 @@ reset_cache = time.monotonic() + 3600
 @app.get("/saved")
 @app.get("/hazards")
 def home():
+    # Let the official feed refresh while the visitor fills out the form.
+    # No trip coordinates or paid weather calls are involved.
+    EarlyWarnings()
     return FileResponse("dist/index.html", headers={"Cache-Control": "no-cache"})
 
 
@@ -86,7 +91,9 @@ class PublicWeather(analyze_route.OpenMeteoClient):
             return super()._fetch_missing_batch(**kwargs)
 
 
-_primary = httpx.Client(timeout=4.0, limits=httpx.Limits(keepalive_expiry=30))
+from src.engine.weather_client import MET_NO_USER_AGENT
+_secondary = httpx.Client(timeout=2.5, headers={"User-Agent": MET_NO_USER_AGENT})
+_primary = httpx.Client(timeout=2.5, limits=httpx.Limits(keepalive_expiry=30))
 _warning_pool = ThreadPoolExecutor(max_workers=1)
 _warning_job = None
 
@@ -94,6 +101,7 @@ class EarlyWarnings:
     """Start the shared official check while OSRM is finding the route."""
     def __init__(self):
         global _warning_job
+        self.started = time.monotonic()
         self.provider = analyze_route._SHARED_WARNING_PROVIDER
         with cache_lock:
             if _warning_job is None or _warning_job.done():
@@ -105,7 +113,11 @@ class EarlyWarnings:
         return self.provider.check_stats
 
     def fetch_active_fog_warnings(self):
-        return self.job.result()
+        try:
+            return self.job.result(timeout=max(0, self.started+4-time.monotonic()))
+        except TimeoutError:
+            # The shared refresh continues. Never imply there were no alerts.
+            return [], "UNAVAILABLE", None
 
 
 def calculate(payload):
@@ -125,13 +137,15 @@ def calculate(payload):
         def session():
             nonlocal deadline
             if deadline is None:
-                deadline = time.monotonic() + 16
+                deadline = time.monotonic() + 5
             if time.monotonic() >= deadline:
                 raise TimeoutError("Weather request budget reached")
             return nullcontext(client)
 
         weather = PublicWeather(cache=cache, http_client_factory=session)
-        return analyze_route.lambda_handler({"body": json.dumps(payload)}, weather_client=weather, warning_provider=warnings)
+        secondary = analyze_route.MetNoClient(cache=cache, http_client_factory=lambda: nullcontext(_secondary))
+        return analyze_route.lambda_handler({"body": json.dumps(payload)}, weather_client=weather,
+                                            warning_provider=warnings, met_no_client=secondary)
 
 
 async def produce(key, payload):
@@ -145,8 +159,12 @@ async def produce(key, payload):
         try:
             await asyncio.sleep(max(0, next_request[mode] - time.monotonic()))
             next_request[mode] = time.monotonic() + 1.1
+            started = time.monotonic()
             result = await run_in_threadpool(calculate, payload)
-            if result["statusCode"] == 200 and len(result["body"]) <= 1500000:
+            print(f"FogShield {mode} analysis {time.monotonic()-started:.2f}s", flush=True)
+            if (result["statusCode"] == 200 and len(result["body"]) <= 1500000
+                    and '"warningStatus": "UNAVAILABLE"' not in result["body"]
+                    and '"dataStatus": "UNAVAILABLE"' not in result["body"]):
                 if len(recent) >= 6:
                     recent.pop(next(iter(recent)))
                 recent[key] = (time.monotonic() + 20, result)

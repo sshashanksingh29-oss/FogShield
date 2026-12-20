@@ -119,7 +119,7 @@ class RoadGeoProvider(MockGeoProvider):
             response = httpx.get(f"{base}/route/v1/driving/{endpoints}",
                 params={"alternatives": str(include_alternatives).lower(),
                         "geometries": "geojson", "overview": "full", "annotations": "duration"},
-                headers={"User-Agent": "FogShield/1.1 (+https://fogshield.onrender.com)"}, timeout=6 if os.getenv("FOGSHIELD_SECOND_ROUTER") else 15)
+                headers={"User-Agent": "FogShield/1.1 (+https://fogshield.onrender.com)"}, timeout=3 if os.getenv("FOGSHIELD_SECOND_ROUTER") else 15)
             response.raise_for_status()
             payload = response.json()
             if payload.get("code") != "Ok" or not payload.get("routes"):

@@ -5,6 +5,7 @@ import logging
 import math
 import os
 from threading import Lock
+from functools import lru_cache
 import time
 
 import httpx
@@ -32,11 +33,16 @@ def number(x):
     return x if type(x) in (int, float) and math.isfinite(x) else None
 
 
+@lru_cache(maxsize=256)
+def _hour(epoch):
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
+
+
 def parse(data):
     rows = {}
     for day in data["forecast"]["forecastday"]:
         for h in day["hour"]:
-            t = datetime.fromtimestamp(h["time_epoch"], timezone.utc).isoformat()
+            t = _hour(h["time_epoch"])
             km = number(h.get("vis_km"))
             rows[t] = dict(time=t, visibility=km*1000 if km is not None and km >= 0 else None,
                            temperature_2m=number(h.get("temp_c")),
@@ -67,7 +73,7 @@ def lookup(client, key, q, deadline):
     try:
         response = client.get("https://api.weatherapi.com/v1/forecast.json",
                               params=dict(key=key, q=q, days=3, aqi="no", alerts="no"),
-                              timeout=2.5, follow_redirects=False)
+                              timeout=min(2.5, max(0.1, deadline-time.monotonic())), follow_redirects=False)
         if response.status_code != 200:
             if response.status_code in (401,403,429) or response.status_code >= 500:
                 delay = response.headers.get("Retry-After", "")
@@ -101,6 +107,10 @@ def covers(item, eta):
 # Reuse established HTTPS connections between routes and planner requests.
 _client = httpx.Client(limits=httpx.Limits(max_keepalive_connections=10, keepalive_expiry=30))
 
+# Share a bounded pool across road and rail. The provider quota and
+# cooldown are still checked per call under the same lock.
+_workers = ThreadPoolExecutor(max_workers=8)
+
 def fill(series, samples, deadline):
     key = os.getenv("WEATHERAPI_KEY","").strip()
     if not key:
@@ -122,7 +132,18 @@ def fill(series, samples, deadline):
     def apply(q, item):
         for i in locations[q]:
             if covers(item, samples[i].eta_dt):
-                series[i] = item
+                # Retain primary fog codes even if that model has no
+                # distance estimate. Do not mutate either provider cache.
+                primary = series[i]
+                h = primary.get("hourly") if primary else None
+                if h and primary.get("data_status") in ("LIVE","CACHED"):
+                    models = dict(h.get("_models") or {"Best match":h})
+                    models.update(item["hourly"]["_models"])
+                    series[i] = dict(item, hourly={"_models":models},
+                        data_status="CACHED" if "CACHED" in (item["data_status"],primary["data_status"]) else "LIVE",
+                        fetched_at_iso=min(primary["fetched_at_iso"],item["fetched_at_iso"]))
+                else:
+                    series[i] = item
 
     uncached = []
     with _lock:
@@ -149,8 +170,11 @@ def fill(series, samples, deadline):
         mid = (a+b)//2
         order.append(mid)
         gaps.extend([(a,mid),(mid,b)])
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        jobs = {q:pool.submit(lookup, _client, key, q, deadline)
-                for q in (uncached[i] for i in order)}
-        for q, job in jobs.items():
-            apply(q, job.result())
+    from concurrent.futures import wait
+    jobs = {_workers.submit(lookup, _client, key, uncached[i], deadline): uncached[i]
+            for i in order}
+    done, pending = wait(jobs, timeout=max(0, deadline-time.monotonic()))
+    for job in pending:
+        job.cancel()
+    for job in done:
+        apply(jobs[job], job.result())

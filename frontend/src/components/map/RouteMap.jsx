@@ -20,6 +20,41 @@ const OPEN_RASTER_STYLE = {
   layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
 };
 
+// An interactive checkpoint diagram for devices without WebGL.
+// Use the original coordinates, with no external tile requests.
+export function RouteDiagram({route, layer, hi}) {
+  const [index, setIndex] = useState(0);
+  const pts = (route?.points || []).filter(p=>Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  if (!pts.length) return <p>{hi?'मार्ग उपलब्ध नहीं':'No route geometry available'}</p>;
+  const lat = pts.map(p=>p.lat), lng = pts.map(p=>p.lng);
+  const midY = (Math.max(...lat)+Math.min(...lat))/2;
+  const midX = (Math.max(...lng)+Math.min(...lng))/2;
+  const cos = Math.cos(midY*Math.PI/180);
+  const scale = Math.min(530/Math.max(.001,(Math.max(...lng)-Math.min(...lng))*cos),
+    210/Math.max(.001,Math.max(...lat)-Math.min(...lat)));
+  const xy = pts.map(p=>[300+(p.lng-midX)*cos*scale,130-(p.lat-midY)*scale]);
+  const i = Math.min(index,pts.length-1), point = pts[i];
+  const title = hi?'मार्ग का रेखाचित्र · दिशा निर्देश के लिए नहीं':'Route diagram · For forecast viewing only';
+  return <section className="p-4 text-sm">
+    <p className="font-semibold">{title}</p>
+    <svg viewBox="0 0 600 260" className="w-full max-h-80 rounded-xl bg-slate-100" role="img" aria-label={title}>
+      {xy.slice(1).map(([x,y],j)=><line key={j} x1={xy[j][0]} y1={xy[j][1]} x2={x} y2={y}
+        strokeWidth="6" strokeLinecap="round" stroke={forecastColor(layer,pts[j],pts[j+1])}/>)}
+      {xy.map(([x,y],j)=><circle key={j} cx={x} cy={y} r={j===i?8:4}
+        stroke={j===i?'#111827':'white'} strokeWidth="2" fill={forecastColor(layer,pts[j])}
+        onClick={()=>setIndex(j)} className="cursor-pointer"/>)}
+      <circle cx={xy[i][0]} cy={xy[i][1]} r="10" stroke="#111827" fill="none" pointerEvents="none"/>
+    </svg>
+    <label>{hi?'स्थान चुनें':'Choose checkpoint'} · {i+1}/{pts.length}
+      <input className="block w-full accent-teal-600" type="range" min="0" max={pts.length-1}
+        value={i} onChange={e=>setIndex(Number(e.target.value))}/>
+    </label>
+    <p aria-live="polite">{point.distanceKm} km · {point.etaIst} · {point.dataStatus==='STALE_CACHE' || point.visibilityMeters==null ?
+      (hi?'ताज़ा दृश्यता उपलब्ध नहीं':'No current visibility') :
+      Math.round(point.visibilityMeters)+' m · '+(hi?'जोखिम ':'Risk ')+(point.riskScore??'—')+'/100'} · {pointEvidence(point,hi)}</p>
+  </section>;
+}
+
 export function RouteMap({
   routes = [],
   selectedRouteId = null,
@@ -272,7 +307,7 @@ export function RouteMap({
         <TripSummary route={current} layer={layer} hi={hi}/>
       </div>
       <div className="relative">
-      {mapFailed ? <p className="p-4">{hi?'मैप उपलब्ध नहीं है। नीचे यात्रा विवरण देखें।':'Map unavailable in this browser. Trip details are still shown.'}</p> :
+      {mapFailed ? <RouteDiagram key={current?.routeId} route={current} hi={hi} layer={layer}/> :
         <div ref={containerRef} className="h-[360px] w-full lg:h-[430px]" />}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-4 py-2.5 text-xs dark:border-navy-700 dark:bg-navy-900">
