@@ -478,6 +478,7 @@ class MetNoClient:
         http_client_factory: Callable[[], httpx.Client] | None = None,
     ) -> None:
         self.cache = cache or WeatherCacheBackend()
+        self._windows = {}
         self._http_client_factory = http_client_factory or (
             lambda: httpx.Client(timeout=4.0, headers={"User-Agent": MET_NO_USER_AGENT})
         )
@@ -542,6 +543,19 @@ class MetNoClient:
                     "temperatureC": None,
                 }
 
+        # Keep a request-local copy for alternative departure hours. Do not
+        # fetch a new forecast for each slot or rely on UTC date boundaries.
+        self._windows[_grid_key(lat,lng)] = (timeseries,status,fetched_at,time.monotonic())
+        return self._select(timeseries,status,fetched_at,target_utc)
+
+    def window_check(self,lat,lng,target):
+        packet=getattr(self,"_windows",{}).get(_grid_key(lat,lng))
+        if not packet or time.monotonic()-packet[3]>2700:
+            return None
+        return self._select(*packet[:3],target.astimezone(timezone.utc))
+
+    @staticmethod
+    def _select(timeseries,status,fetched_at,target_utc):
         if not timeseries:
             return {
                 "dataStatus": "UNAVAILABLE",
@@ -576,12 +590,16 @@ class MetNoClient:
             x = details.get(key)
             return x if type(x) in (int,float) and low<=x<=high else None
         wind = value("wind_speed",0,150)
-        symbol = best.get("data",{}).get("next_1_hours",{}).get("summary",{}).get("symbol_code","")
+        # Instantaneous values use nearest time, period symbols cover [start,end).
+        period = next((r for r in timeseries if timedelta(0) <=
+                       target_utc-_parse_utc_hour(r["time"]) < timedelta(hours=1)),{})
+        symbol = period.get("data",{}).get("next_1_hours",{}).get("summary",{}).get("symbol_code","")
         return {
             "dataStatus": status,
             "sourceName": "MET Norway",
             "fetchedAtIso": fetched_at,
             "forecastTimeIso": best["time"],
+            "periodStartIso": period.get("time") if symbol else None,
             "fogSymbol": str(symbol).split("_")[0]=="fog",
             "fogAreaFraction": value("fog_area_fraction",0,100),
             "lowCloudPct": value("cloud_area_fraction_low",0,100),

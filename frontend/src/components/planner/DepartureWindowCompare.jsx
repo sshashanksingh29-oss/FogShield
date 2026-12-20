@@ -67,6 +67,7 @@ export function DepartureWindowCompare({
                 <span className="text-xs">{lang==='hi'?'जाँच अधूरी':'Unverified'} · {slot.peakRiskScore}/100</span> :
                 <RiskBadge band={slot.band} score={slot.peakRiskScore} size="sm" />}
               <p className="tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                {slot.metAdjusted && <span className="block">{lang==='hi'?'MET Norway सावधानी':'MET Norway caution'}</span>}
                 {slot.modelsConsistent===false && <span className="block text-amber-700 dark:text-amber-300">{lang==="hi"?"मॉडल में अंतर या डेटा अधूरा":"Models differ or incomplete"}</span>}
                 Min vis:{' '}
                 {slot.minVisibilityMeters !== null && slot.minVisibilityMeters !== undefined

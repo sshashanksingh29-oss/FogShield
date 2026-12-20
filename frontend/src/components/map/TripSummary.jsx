@@ -30,8 +30,8 @@ export function tripHighlight(route, visibility, hi) {
     while(atPeak(segments[j+1]) && segments[j].toIndex===segments[j+1].fromIndex) j++;
     end=points[segments[j].toIndex];
   }
-  const location=(start===end ? best.distanceKm : start.distanceKm+'–'+end.distanceKm)+' '+distance;
-  const time=start.etaIso && Number.isFinite(Date.parse(start.etaIso)) ? formatIstTime(start.etaIso).toUpperCase()+' IST' : '—';
+  const location=(best.riskAdjustment || start===end ? best.distanceKm : start.distanceKm+'–'+end.distanceKm)+' '+distance;
+  const time=best.etaIso && Number.isFinite(Date.parse(best.etaIso)) ? formatIstTime(best.etaIso).toUpperCase()+' IST' : '—';
   return {value,location,time,band,partial:valid.length<points.length};
 }
 
@@ -72,6 +72,7 @@ export function TripSummary({route,hi,layer}) {
   const air=near?.airport, audit=s.verification;
   const met=pts.filter(p=>p.metCheck).length;
   const showAir=!!air?.caution;
+  const adjusted=pts.filter(p=>p.riskAdjustment);
   const context=showAir||has('MET_FOG')||has('MET_MOISTURE');
   const airportDetail=air && <p>{tr('Airport forecast','हवाई अड्डे का पूर्वानुमान')} · {air.station} · {air.km} km {tr('from checkpoint','स्थान से दूर')} · {near.etaIst}
         {air.conditional && tr(' · Temporary or conditional',' · अस्थायी या सशर्त')}
@@ -79,7 +80,7 @@ export function TripSummary({route,hi,layer}) {
         {air.metres!=null && <> · {air.atLeast?'≥':'≈'}{air.metres} m</>}
         {' · '}{tr('Airport conditions can differ from the road or railway.','सड़क या रेल मार्ग पर मौसम अलग हो सकता है।')}</p>;
   const headline=warning?tr('Official warning active','आधिकारिक चेतावनी जारी है'):
-    has('MET_FOG')|| (showAir && has('MET_MOISTURE'))?tr('Local fog possible','स्थानीय कोहरा संभव है'):
+    has('MET_FOG')||has('MET_MOISTURE')?tr('Local fog possible','स्थानीय कोहरा संभव है'):
     showAir?tr('Reduced visibility possible nearby','आसपास कम दृश्यता संभव है'):
     tr('Humid air and light wind','अधिक नमी और हल्की हवा');
   if(has('COOLING')) messages.push(tr('The forecast shows moist air cooling toward the dew point in light wind.','हल्की हवा में नम हवा का तापमान ओसांक के करीब पहुँच सकता है।'));
@@ -106,6 +107,18 @@ export function TripSummary({route,hi,layer}) {
         {has('MET_FOG')?<p>{tr('MET Norway indicates possible fog along the route.','MET Norway के अनुसार रास्ते में कोहरा संभव है।')}</p>:
          has('MET_MOISTURE') && <p>{tr('MET Norway forecasts high humidity and light wind.','MET Norway के अनुसार नमी अधिक और हवा हल्की हो सकती है।')}</p>}
       </div>}
+      {adjusted.length>0 && <details open className="mb-3 rounded-xl border border-amber-400 px-4 py-3 text-sm">
+        <summary className="cursor-pointer font-bold">{tr('Why the score changed','अंक क्यों बदले')} · MET Norway · {adjusted.length}/{pts.length}</summary>
+        <p className="my-2">{tr('A fog signal or strong formation conditions at arrival set a minimum score of 25 (Moderate). This is a caution rule. Forecast visibility stays unchanged.','आगमन पर कोहरे के संकेत या अनुकूल परिस्थितियों से न्यूनतम अंक 25 (मध्यम) रखे गए। यह सावधानी का नियम है। दृश्यता का अनुमान वही है।')}</p>
+        {adjusted.map((p,i)=><div key={i} className="mt-1 border-t border-slate-200 pt-2">
+          <strong>{p.distanceKm} km · {p.etaIst} · {p.baseRiskScore} → {p.riskScore}/100</strong>
+          <p>{p.riskAdjustment==='MET_FOG'?tr('Forecast fog signal','कोहरे का संकेत'):tr('Moist air and light wind','अधिक नमी और हल्की हवा')}
+            {p.humidityPct!=null && <> · {tr('Humidity','नमी')} {p.humidityPct}%</>}
+            {p.dewPointSpreadC!=null && <> · {tr('Temperature above dew point','तापमान और ओसांक का अंतर')} {p.dewPointSpreadC}°C</>}
+            {p.windSpeedKmh!=null && <> · {tr('Wind','हवा')} {p.windSpeedKmh} km/h</>}
+          </p>
+        </div>)}
+      </details>}
       {h && <p className="mb-2 text-sm">
         {measured.length}/{pts.length} {tr('checkpoints with visibility','स्थानों की दृश्यता मिली')}
         {' · '}{tr('Lowest visibility','न्यूनतम दृश्यता')} {lowest>=1000?(lowest/1000).toFixed(2)+' km':Math.round(lowest)+' m'}
@@ -118,7 +131,7 @@ export function TripSummary({route,hi,layer}) {
       {h?.partial && <p className="mb-2 font-semibold">{tr('Partial forecast · Only available sections are shown.','अधूरा पूर्वानुमान · केवल उपलब्ध हिस्से दिखाए गए हैं।')}</p>}
       {h ? <dl className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3">
         <div className="col-span-2 sm:col-span-1"><Metric icon={visibility?Eye:CloudFog}
-          label={visibility?tr('Lowest forecast visibility','सबसे कम अनुमानित दृश्यता'):tr('Route model only · Peak risk','केवल मार्ग मॉडल · अधिकतम जोखिम')}
+          label={visibility?tr('Lowest forecast visibility','सबसे कम अनुमानित दृश्यता'):tr('Peak checkpoint risk','स्थान पर अधिकतम जोखिम')}
           value={h.value} tone={visibility?'':limited && h.band===0?'text-slate-800 dark:text-slate-100':colours[h.band]}/></div>
         <Metric icon={MapPin} label={tr('Distance from start','शुरुआत से दूरी')} value={h.location}/>
         <Metric icon={Clock} label={tr('Expected arrival there','वहाँ पहुँचने का समय')} value={h.time}/>

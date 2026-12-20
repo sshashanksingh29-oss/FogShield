@@ -233,6 +233,52 @@ def compute_point_risk(snapshot: WeatherSnapshot) -> dict[str, Any]:
     }
 
 
+def _apply_met(points, checks):
+    """Apply independent weather evidence only at the matched checkpoint.
+
+    25 is the existing prototype caution floor. Never substitute an airport
+    distance, invent road visibility or turn missing data into a clear score.
+    """
+    for i, check in checks.items():
+        if not isinstance(check,dict) or check.get("dataStatus") not in ("LIVE","CACHED"):
+            continue
+        pt = points[i]
+        def field(key,lo,hi):
+            v = check.get(key)
+            return v if type(v) in (int,float) and lo<=v<=hi else None
+        temp,dew=field("temperatureC",-100,65),field("dewPointC",-100,65)
+        rh,wind=field("humidityPct",0,100),field("windSpeedKmh",0,540)
+        fraction=field("fogAreaFraction",0,100)
+        fog = check.get("fogSymbol") is True or (fraction is not None and fraction>=25)
+        complete = None not in (temp,dew,rh,wind) and dew<=temp
+        if not complete and not fog and fraction is None:
+            continue
+        pt["metCheck"]=check
+        moist=complete and temp-dew<=1.5 and rh>=93 and wind<=9
+        if not (fog or moist):
+            continue
+        signal="MET_FOG" if fog else "MET_MOISTURE"
+        pt["signals"].append(signal)
+        # For formation require ALL meteorological inputs from one forecast.
+        persistence=score_persistence(temp,dew,rh,wind) if complete else None
+        if not fog and persistence<70:
+            continue
+        if pt["dataStatus"] not in ("LIVE","CACHED") or pt["visibilityMeters"] is None:
+            continue
+        if pt["riskScore"] is None or pt["riskScore"]>=25:
+            continue
+        pt["baseRiskScore"]=pt["riskScore"]
+        pt["baseRiskModel"]=pt["riskModel"]
+        pt["riskAdjustment"]=signal
+        pt.update(classify_risk_band(25))
+        pt.update(riskScore=25, riskModel="MET Norway", dataQuality="ESTIMATED",
+                  temperatureC=temp,dewPointC=dew,humidityPct=rh,windSpeedKmh=wind,
+                  dewPointSpreadC=round(temp-dew,1) if complete else None,
+                  weatherCode=None,precipitationMm=None,
+                  fogFormationPotential=classify_formation_potential(persistence,fraction) if complete else "UNKNOWN",
+                  components=dict(visibilityScore=None,persistenceScore=persistence,compoundScore=None))
+
+
 def _build_segments(points_payload: list[dict[str, Any]], samples: list[SampledPoint] | None = None) -> list[dict[str, Any]]:
     segments: list[dict[str, Any]] = []
     for a, b in zip(points_payload, points_payload[1:]):
@@ -488,6 +534,8 @@ def _summarize_evaluated_points(
             agreement = "MODEL_DISAGREEMENT" if comparison["SPLIT"] else "PARTIAL_DATA"
             advisory_status = "CAUTION_MIXED_SIGNALS"
     factors: list[str] = []
+    if any(p.get("riskAdjustment") for p in points):
+        factors.append("MET Norway indicated fog or strong formation conditions at the checkpoint. The minimum caution score is 25.")
     fog_points = [p for p in points if "FOG_CODE" in p.get("signals",[])]
     if any("MIST" in p.get("signals",[]) for p in points):
         factors.append("Mist forecast near arrival. Mist can reduce visibility without dense fog.")
@@ -648,21 +696,7 @@ def analyze_routes(
             now = datetime.now(timezone.utc).timestamp()
             airports = station_check.stations(taf,"taf",now)
         evaluated_points = _evaluate_points_at_offset(sampled, series, offset_hours=0,airports=airports)
-        for i,check in checks.items():
-            if not check or check.get("dataStatus") not in ("LIVE","CACHED"):
-                continue
-            if not check.get("fogSymbol") and check.get("fogAreaFraction") is None and any(
-                check.get(k) is None for k in ("temperatureC","dewPointC","humidityPct","windSpeedKmh")):
-                continue
-            pt = evaluated_points[i]
-            pt["metCheck"] = check
-            temp,dew,rh,wind = (check.get(k) for k in ("temperatureC","dewPointC","humidityPct","windSpeedKmh"))
-            fraction = check.get("fogAreaFraction")
-            if check.get("fogSymbol") or (isinstance(fraction,(int,float)) and 25<=fraction<=100):
-                pt["signals"].append("MET_FOG")
-            elif (all(type(x) in (int,float) for x in (temp,dew,rh,wind))
-                  and 0<=temp-dew<=1.5 and 93<=rh<=100 and 0<=wind<=9):
-                pt["signals"].append("MET_MOISTURE")
+        _apply_met(evaluated_points, checks)
         # Only attach a warning to a point when the alert covers both location and ETA.
         # A text-only regional alert remains a route-level advisory.
         from src.providers.warning_provider import _parse_iso, _point_in_polygon
@@ -712,6 +746,15 @@ def analyze_routes(
                 if offset != 0 and candidate_dep < now_utc - timedelta(minutes=30):
                     continue
                 shifted_pts = evaluated_points if offset == 0 else _evaluate_points_at_offset(sampled, series, offset_hours=offset, airports=airports)
+                if offset and isinstance(met_no_client,MetNoClient):
+                    slot_checks = {}
+                    for anchor in anchors:
+                        try:
+                            slot_checks[anchor.index] = met_no_client.window_check(
+                                anchor.lat,anchor.lng,anchor.eta_dt+timedelta(hours=offset))
+                        except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError):
+                            continue
+                    _apply_met(shifted_pts,slot_checks)
                 shifted_warnings = (
                     match_warnings_for_route(
                         warnings=all_warnings,
@@ -732,6 +775,7 @@ def analyze_routes(
                 )
                 primary_departure_windows.append(
                     {
+                        "metAdjusted": any(p.get("riskAdjustment") for p in shifted_pts),
                         "modelsConsistent": all(p.get("modelCheck")=="SAME_BAND" and not p.get("signals") for p in shifted_pts),
                         "offsetHours": offset,
                         "departureIso": candidate_dep.isoformat().replace("+00:00", "Z"),

@@ -81,6 +81,7 @@ export function pointEvidence(p,hi=false) {
   const words=[];
   if (limitedLow(p)) words.push(hi?'सीमित भरोसा':'Limited confidence');
   if (p.warningAtEta) words.push(hi?'आधिकारिक चेतावनी':'Official warning at ETA');
+  if (p.riskAdjustment) words.push(hi?'MET Norway सावधानी नियम लागू':'MET Norway caution rule applied');
   if (p.signals?.includes('COOLING')) words.push(hi?'तापमान ओसांक के करीब आ रहा है':'Cooling toward the dew point');
   if (p.signals?.includes('MET_FOG')) words.push(hi?'MET Norway में कोहरे का संकेत':'MET Norway indicates possible fog');
   if (p.signals?.includes('MET_MOISTURE')) words.push(hi?'MET Norway में अधिक नमी और हल्की हवा':'MET Norway forecasts humid, calm conditions');
