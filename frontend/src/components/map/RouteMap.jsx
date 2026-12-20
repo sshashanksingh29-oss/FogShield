@@ -1,5 +1,5 @@
 import { TripSummary } from './TripSummary';
-import { limitedColor, limitedLow, modelValue, comparisonLabel, forecastColor, legend, pointEvidence, hourlyText } from './forecastLayers';
+import { limitedColor, limitedLow, forecastColor, legend, pointEvidence } from './forecastLayers';
 import { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -248,13 +248,9 @@ export function RouteMap({
         const popupHtml = `
           <div class="text-xs space-y-1">
             <div class="font-bold text-sm">Km ${pt.distanceKm} · ETA ${etaLabel}</div>
-            <div>Model: <span style="color:${pt.color};font-weight:700">${pt.band}</span> (${pt.riskScore ?? '--'}/100)</div>
-            <div>ETA visibility estimate · <strong>${visText}</strong></div>
-            <div>GFS · ${modelValue(pt,'GFS')} &nbsp; IFS · ${modelValue(pt,'IFS')}</div>
-            <div><strong>${comparisonLabel(pt,hi)}</strong></div>
-            <div>${pt.visibilityModel==='WeatherAPI.com'?'WeatherAPI.com':'Open-Meteo'} (IST) · ${hourlyText(pt)}</div>
-            <div>${pt.dataStatus==='STALE_CACHE'?'Stale forecast':pt.dataStatus==='CACHED'?'Cached forecast':'Forecast'} · ${pt.fetchedAtIso?formatIstTime(pt.fetchedAtIso):'—'} IST</div>
-            <div>Humidity: ${pt.humidityPct ?? '--'}% · ΔT: ${pt.dewPointSpreadC ?? '--'}°C · Wind: ${pt.windSpeedKmh ?? '--'} km/h</div>
+            <div>${hi?'कोहरे का जोखिम':'Fog risk'} · <strong>${pt.band}</strong></div>
+            <div>${hi?'दृश्यता':'Visibility'} · <strong>${visText}</strong></div>
+            ${pt.dataStatus==='STALE_CACHE'?'<div>Stale forecast</div>':''}
             <div><strong>${pointEvidence(pt,hi)}</strong></div>
           </div>
         `;
@@ -338,6 +334,11 @@ export function RouteMap({
           {lang === 'hi' ? 'अधूरा डेटा · स्थान पर क्लिक करें' : 'Missing or stale data · Click a point for its forecast'}
         </span>
       </div>
+      <details className="px-4 pb-2 text-xs">
+        <summary className="cursor-pointer">{hi?'मौसम डेटा स्रोत':'Weather credits'}</summary>
+        <a className="underline" href="https://open-meteo.com/">Open-Meteo</a> · <a className="underline" href="https://www.weatherapi.com/">WeatherAPI.com</a> ·
+        <a className="underline" href="https://api.met.no/weatherapi/locationforecast/2.0/"> MET Norway</a> (<a className="underline" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>) · Adapted for route estimates
+      </details>
     </div>
   );
 }

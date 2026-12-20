@@ -6,8 +6,8 @@ const pt={distanceKm:0,visibilityMeters:3280,riskScore:6.6,dataStatus:'LIVE',mod
 it('separates the model score from confidence',()=>{
  render(<TripSummary route={{points:Array(27).fill(pt),summary:{warningStatus:'CACHED',canShowAllClear:false}}} layer="risk"/>);
  expect(screen.getByText('Low')).toBeTruthy();
- expect(screen.getByText(/Forecast confidence · Limited/)).toBeTruthy();
- expect(screen.getByText(/27 of 27/)).toBeTruthy();
+ expect(screen.getByText(/Limited confidence/)).toBeTruthy();
+ expect(screen.queryByText(/27 of 27/)).toBeNull();
  expect(screen.queryByText('Check conditions')).toBeNull();
 });
 it('keeps warnings visible above limited forecasts',()=>{
@@ -23,10 +23,10 @@ it('separates uncertain low, high, stale and warning sections',()=>{
 });
 for(const [text,point,extra] of [
  [/Some sections have no fresh forecast/,{...pt,dataStatus:'UNAVAILABLE'},{}],
- [/Mist is forecast near a checkpoint/,{...pt,signals:['MIST']},{}],
+ [/Fog is possible/,{...pt,signals:['MIST']},{}],
  [/Forecasts differ/,{...pt,modelCheck:'SPLIT'},{}],
- [/Local fog is possible/ ,pt,{forecastAgreement:'MOISTURE_CAUTION'}],
- [/Models agree/,{...pt,modelCheck:'SAME_BAND',visibilityModel:'IFS'},{canShowAllClear:true}],
+ [/Fog is possible/ ,pt,{forecastAgreement:'MOISTURE_CAUTION'}],
+ [/3.28 km/,{...pt,modelCheck:'SAME_BAND',visibilityModel:'IFS'},{canShowAllClear:true}],
  [/^High$/,{...pt,riskScore:59},{}],
  [/^Severe$/,{...pt,riskScore:86},{}],
  [/^Moderate$/,{...pt,riskScore:35},{}]

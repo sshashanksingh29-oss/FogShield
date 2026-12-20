@@ -1,3 +1,4 @@
+import {FiveDays} from '../components/planner/FiveDays';
 import { TrainPlanner } from '../components/planner/TrainPlanner';
 import { Car, TrainFront } from 'lucide-react';
 import { WaypointForecast } from '../components/planner/WaypointForecast';
@@ -186,6 +187,12 @@ function RoadPlanner() {
         onSubmit={() => runAnalysis()}
       />
 
+      <FiveDays hi={lang==='hi'} date={departureLocal.slice(0,10)} days={selectedRoute?.summary?.days}
+        disabled={loading} onPick={d=>{
+          const local=d.date+'T'+(departureLocal.slice(11,16)||'05:00');
+          if(analysis) handlePickDeparture(istInputToUtcIso(local));
+          else edit(setDepartureLocal)(local);
+        }}/>
       <ErrorBanner message={error} onRetry={() => runAnalysis()} retryLabel={t('common.retry')} />
 
       {loading && <LoadingSkeleton label={t('common.loading')} />}
@@ -199,17 +206,18 @@ function RoadPlanner() {
             onSelectRoute={setSelectedRouteId}
           />
 
-          <WaypointForecast route={selectedRoute} lang={lang} />
-          <RouteComparisonList
+
+          {analysis.routes.length>1 && <RouteComparisonList
             routes={analysis.routes}
             selectedRouteId={selectedRouteId}
             onSelect={setSelectedRouteId}
-          />
+          />}
 
-          <div className="grid gap-6 lg:grid-cols-2">
-            <FogRiskBreakdown route={selectedRoute} />
-            <VisibilityChart points={selectedRoute?.points || []} />
-          </div>
+          {selectedRoute?.points?.some(p=>Number.isFinite(p.visibilityMeters))&&<details>
+            <summary className="cursor-pointer font-semibold text-teal-700 dark:text-teal-300">{lang==='hi'?'मार्ग का विवरण':'Route details'}</summary>
+            <WaypointForecast route={selectedRoute} lang={lang} />
+            <VisibilityChart points={selectedRoute.points} />
+          </details>}
 
           {selectedRoute?.isPrimary && !selectedRoute.isMockRoute &&
             selectedRoute.points?.length > 0 && selectedRoute.points.every(p =>

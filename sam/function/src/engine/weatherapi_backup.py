@@ -17,6 +17,7 @@ SOURCE = "WeatherAPI.com"
 _cache = {}
 _lock = Lock()
 _resume = 0.0
+_short_only_until = 0.0
 # Process-local guardrail. Restarts clear this counter, so the provider's
 # own quota and backoff remain authoritative.
 _day = None
@@ -65,11 +66,14 @@ def parse(data, requested=None):
     return {k:[rows[t][k] for t in sorted(rows)] for k in next(iter(rows.values()))}
 
 
-def lookup(client, key, q, deadline):
-    global _resume, _day, _calls
+def lookup(client, key, q, deadline, days=3):
+    global _resume, _day, _calls, _short_only_until
+    cache_key = (q, days, datetime.now(IST).date())
     with _lock:
         now = time.monotonic()
-        cached = _cache.get(q)
+        cached = _cache.get(cache_key)
+        if days>3 and now<_short_only_until:
+            return None
         if cached and cached[0] > now:
             return dict(cached[1], data_status="CACHED")
         today = datetime.now(timezone.utc).date()
@@ -80,8 +84,12 @@ def lookup(client, key, q, deadline):
         _calls += 1
     try:
         response = client.get("https://api.weatherapi.com/v1/forecast.json",
-                              params=dict(key=key, q=q, days=3, aqi="no", alerts="no"),
+                              params=dict(key=key, q=q, days=days, aqi="no", alerts="no"),
                               timeout=min(2.5, max(0.1, deadline-time.monotonic())), follow_redirects=False)
+        if days>3 and response.status_code in (400,403):
+            with _lock:
+                _short_only_until=time.monotonic()+1800
+            return None
         if response.status_code != 200:
             if response.status_code in (401,403,429) or response.status_code >= 500:
                 delay = response.headers.get("Retry-After", "")
@@ -90,7 +98,11 @@ def lookup(client, key, q, deadline):
                     _resume = max(_resume, time.monotonic()+max(60,delay))
                 logging.warning("WeatherAPI.com paused after HTTP %s", response.status_code)
             return None
-        fields = parse(response.json(),q)
+        payload=response.json()
+        if days>3 and 0<len(payload["forecast"]["forecastday"])<=3:
+            with _lock:
+                _short_only_until=time.monotonic()+1800
+        fields = parse(payload,q)
         if not fields:
             return None
     except (httpx.HTTPError, ValueError, KeyError, TypeError, ArithmeticError, OSError, AttributeError):
@@ -100,7 +112,7 @@ def lookup(client, key, q, deadline):
     with _lock:
         if len(_cache) >= 256:
             _cache.pop(next(iter(_cache)))
-        _cache[q] = (time.monotonic()+1800, item)
+        _cache[cache_key] = (time.monotonic()+1800, item)
     return item
 
 
@@ -125,7 +137,7 @@ def fill(series, samples, deadline):
         return
     today = datetime.now(IST).date()
     missing = [i for i,p in enumerate(samples)
-               if 0 <= (p.eta_dt.astimezone(IST).date()-today).days < 3
+               if 0 <= (p.eta_dt.astimezone(IST).date()-today).days < 7
                and not covers(series[i],p.eta_dt)]
     if not missing:
         return
@@ -153,13 +165,18 @@ def fill(series, samples, deadline):
                 else:
                     series[i] = item
 
+    def horizon(q):
+        # Include the hour after arrival for late night interpolation.
+        last=max(samples[i].eta_dt for i in locations[q])+timedelta(minutes=59)
+        return 7 if (last.astimezone(IST).date()-today).days>=3 else 3
+
     uncached = []
     with _lock:
-        now = time.monotonic()
-        hits = {q: _cache[q][1] for q in locations if q in _cache and _cache[q][0] > now}
-    for q in locations:
-        if q in hits:
-            apply(q, dict(hits[q], data_status="CACHED"))
+        now=time.monotonic()
+        hits={q:_cache.get((q,horizon(q),today)) for q in locations}
+    for q,hit in hits.items():
+        if hit and hit[0]>now:
+            apply(q,dict(hit[1],data_status="CACHED"))
         else:
             uncached.append(q)
     if not uncached or now >= deadline:
@@ -179,7 +196,7 @@ def fill(series, samples, deadline):
         order.append(mid)
         gaps.extend([(a,mid),(mid,b)])
     from concurrent.futures import wait
-    jobs = {_workers.submit(lookup, _client, key, uncached[i], deadline): uncached[i]
+    jobs = {_workers.submit(lookup, _client, key, uncached[i], deadline, horizon(uncached[i])): uncached[i]
             for i in order}
     done, pending = wait(jobs, timeout=max(0, deadline-time.monotonic()))
     for job in pending:

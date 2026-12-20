@@ -720,6 +720,40 @@ def analyze_routes(
             summary["airportFeed"] = "UNAVAILABLE" if taf is None else "CHECKED"
             if not route.get("isMockRoute"):
                 summary["verification"] = station_check.audit(evaluated_points,station_check.stations(obs,"metar",now),now)
+        # Use the three existing forecast series. No extra provider requests.
+        if station_jobs and isinstance(met_no_client,MetNoClient):
+            def outlook_for(delta):
+                values=[]
+                for anchor in anchors:
+                    try:
+                        values.append(met_no_client.outlook(anchor.lat,anchor.lng,anchor.eta_dt+delta))
+                    except (KeyError,TypeError,ValueError,IndexError,AttributeError,OverflowError):
+                        values.append(None)
+                # Supplement the coarse check with time-matched forecasts already loaded.
+                daily = evaluated_points if not delta else _evaluate_points_at_offset(
+                    sampled, series, offset_hours=24*delta.days)
+                fresh = [p for p in daily if p.get("dataStatus") in ("LIVE","CACHED")]
+                if any((p.get("riskScore") or 0)>=25 or (p.get("airport") or {}).get("caution")
+                       or "FOG_CODE" in p.get("signals",[]) or p.get("warningAtEta") for p in fresh):
+                    return "POSSIBLE"
+                if not any(values) and len(fresh)==len(sampled) and all(
+                        p.get("visibilityMeters") is not None and p.get("riskScore") is not None for p in fresh):
+                    return "WEAK"
+                if "POSSIBLE" in values:
+                    return "POSSIBLE"
+                if all(v=="WEAK" for v in values):
+                    return "WEAK"
+                return "UNCERTAIN" if any(values) else "MISSING"
+            summary["outlook"]=outlook_for(timedelta())
+            start=utc_dep.astimezone(IST_TZ)
+            today=now_utc.astimezone(IST_TZ).date()
+            summary["early"]=(start.date()-today).days>=3
+            summary["days"]=[]
+            for n in range(1,6):
+                date=today+timedelta(days=n)
+                delta=date-start.date()
+                summary["days"].append(dict(date=str(date),outlook=outlook_for(delta),
+                    departureIso=(utc_dep+delta).isoformat()))
         stats = getattr(warning_provider, "check_stats", None)
         if isinstance(stats,dict):
             summary["warningCheck"] = stats

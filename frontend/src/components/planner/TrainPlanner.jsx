@@ -1,3 +1,4 @@
+import {FiveDays,labelFor} from './FiveDays';
 import { RiskBadge } from '../common/RiskBadge';
 import { pointEvidence, routeNotice } from '../map/forecastLayers';
 import { useState } from 'react';
@@ -40,6 +41,7 @@ export function TrainPlanner({lang}) {
     <form onSubmit={submit} className={panel}>
       <h1 className="font-display text-2xl font-bold">{hi?'ट्रेन यात्रा का पूर्वानुमान':'Train journey forecast'}</h1>
       <p className="mt-1 text-sm text-slate-500 dark:text-slate-300">{hi?'शताब्दी · अगले सात दिन · भारतीय समय':'Shatabdi services · Next seven days · IST'}</p>
+      <FiveDays hi={hi} date={date} disabled={pending} onPick={d=>{reset();setDate(d.date)}}/>
       <div className="my-4 flex flex-wrap items-end gap-4">
         <div className="flex flex-1 flex-wrap items-center gap-3 py-1 font-semibold">
           {cities[0]}
@@ -64,8 +66,8 @@ export function TrainPlanner({lang}) {
           className={panel+' text-left '+(i===selected?'ring-2 ring-teal-600':'')}>
           <div className="flex flex-wrap justify-between gap-2 font-semibold"><span>{r.name}</span>
             <span>{r.stations[0].departure} → {r.stations.at(-1).arrival} IST</span></div>
-          <p className="mt-2 text-sm">{r.durationMinutes} min · {hi?'न्यूनतम दृश्यता':'Min visibility'} {metres(r.summary.minVisibilityMeters)} · {r.summary.dataStatus}</p>
-          <RiskBadge band={r.summary.band} score={r.summary.peakRiskScore} size="sm"/>
+          <p className="mt-2 text-sm">{r.durationMinutes} min · {hi?'न्यूनतम दृश्यता':'Min visibility'} {metres(r.summary.minVisibilityMeters)}</p>
+          {r.summary.minVisibilityMeters==null && r.summary.outlook ? <strong>{hi?'प्रारंभिक अनुमान':'Early outlook'} · {labelFor(r.summary.outlook,hi)}</strong>:<RiskBadge band={r.summary.band} size="sm"/>}
           <div className="mt-1 text-xs">{routeNotice(r.summary,hi)}</div>
           {r.summary.officialWarningActive&&<strong className="text-red-600">{hi?'मौसम चेतावनी':'Weather warning'}</strong>}
         </button>)}
@@ -75,7 +77,7 @@ export function TrainPlanner({lang}) {
           (hi?'स्थानीय कोहरा संभव है। चेतावनी की जानकारी अधूरी हो सकती है।':'Local fog is possible. Official warning coverage may be incomplete.')}
         {' '}<a className="font-semibold underline" href="https://mausam.imd.gov.in/responsive/districtWiseWarning.php" target="_blank" rel="noreferrer">{hi?'IMD जाँचें':'Check IMD'}</a>
       </div>
-      <section className={panel}>
+      <details className={panel}><summary className="cursor-pointer font-semibold">{hi?"स्टेशन विवरण":"Station details"}</summary>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-bold">{route.name} · {hi?'स्टेशन पूर्वानुमान':'Station forecasts'}</h2>
           <a className="text-xs underline" target="_blank" rel="noreferrer" href={'https://www.confirmtkt.com/train-schedule/'+route.routeId}>ConfirmTkt · {hi?'समय सारणी':'Timetable'}</a>
@@ -92,10 +94,10 @@ export function TrainPlanner({lang}) {
           })}</tbody>
         </table></div>
         <p className="mt-2 text-xs">{hi?'पहले स्टेशन पर प्रस्थान और बाकी पर आगमन के समय का अनुमान। * दृश्यता उपलब्ध नहीं।':'Forecast at boarding time, then scheduled arrival at each stop. * Estimated without visibility data.'}</p>
-      </section>
+      </details>
       <RouteMap routes={[route]} selectedRouteId={route.routeId} hazards={empty}/>
-      <WaypointForecast route={route} lang={lang}/>
-      <div className="grid gap-5 lg:grid-cols-2"><FogRiskBreakdown route={route}/><VisibilityChart points={route.points}/></div>
+
+
     </>}
   </div>;
 }

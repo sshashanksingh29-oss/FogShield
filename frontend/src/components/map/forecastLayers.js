@@ -81,10 +81,10 @@ export function pointEvidence(p,hi=false) {
   const words=[];
   if (limitedLow(p)) words.push(hi?'सीमित भरोसा':'Limited confidence');
   if (p.warningAtEta) words.push(hi?'आधिकारिक चेतावनी':'Official warning at ETA');
-  if (p.riskAdjustment) words.push(hi?'MET Norway सावधानी नियम लागू':'MET Norway caution rule applied');
+
   if (p.signals?.includes('COOLING')) words.push(hi?'तापमान ओसांक के करीब आ रहा है':'Cooling toward the dew point');
-  if (p.signals?.includes('MET_FOG')) words.push(hi?'MET Norway में कोहरे का संकेत':'MET Norway indicates possible fog');
-  if (p.signals?.includes('MET_MOISTURE')) words.push(hi?'MET Norway में अधिक नमी और हल्की हवा':'MET Norway forecasts humid, calm conditions');
+  if (p.signals?.includes('MET_FOG')) words.push(hi?'कोहरे का संकेत':'Fog possible');
+  if (p.signals?.includes('MET_MOISTURE')) words.push(hi?'अधिक नमी और हल्की हवा':'High humidity and light wind');
   if (p.signals?.includes('AIRPORT_CAUTION')) words.push(hi?'नज़दीकी हवाई अड्डे पर कोहरा या कम दृश्यता संभव':'Possible fog or reduced visibility at a nearby airport');
   if (p.signals?.includes('MIST')) words.push(hi?'धुंध का अनुमान':'Mist forecast near ETA');
   if (p.signals?.includes('FOG_CODE')) words.push(hi?'कोहरे का पूर्वानुमान':'Fog forecast near ETA');

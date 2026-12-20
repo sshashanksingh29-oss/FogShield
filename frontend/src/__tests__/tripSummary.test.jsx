@@ -7,7 +7,7 @@ it('shows the first connected peak, with details closed',()=>{
  const {container}=render(<TripSummary route={route} layer="risk"/>);
  expect(screen.getByText('Moderate')).toBeTruthy();
  expect(screen.getByText('0–24 km')).toBeTruthy();
- expect(container.querySelector('details').open).toBe(false);
+ expect(container.querySelector('details')).toBeNull();
 });
 it('shows the lowest visibility location in Hindi',()=>{
  expect(tripHighlight(route,true,true)).toMatchObject({location:'16 किमी',value:'3.2 किमी'});

@@ -548,6 +548,39 @@ class MetNoClient:
         self._windows[_grid_key(lat,lng)] = (timeseries,status,fetched_at,time.monotonic())
         return self._select(timeseries,status,fetched_at,target_utc)
 
+    def outlook(self,lat,lng,target):
+        """Coarse planning only. No extrapolation or invented visibility."""
+        packet=self._windows.get(_grid_key(lat,lng))
+        if not packet or time.monotonic()-packet[3]>2700:
+            return None
+        rows=packet[0]
+        target=target.astimezone(timezone.utc)
+        series=[(_parse_utc_hour(row["time"]),row) for row in rows]
+        if not series or target<series[0][0] or target>series[-1][0]:
+            return None
+        stamp,row=min(series,key=lambda pair:abs(pair[0]-target))
+        if abs(stamp-target)>timedelta(hours=3):
+            return None
+        d=row["data"]["instant"]["details"]
+        rh,t,dew,wind,frac=(d.get(k) for k in ("relative_humidity","air_temperature","dew_point_temperature","wind_speed","fog_area_fraction"))
+        def valid(x,a,b):
+            return type(x) in (int,float) and a<=x<=b
+        period=next((r for dt,r in reversed(series) if dt<=target),{})
+        data=period.get("data",{})
+        hours=1 if data.get("next_1_hours") else 6
+        symbol=data.get(f"next_{hours}_hours",{}).get("summary",{}).get("symbol_code","")
+        if target-_parse_utc_hour(period["time"])<timedelta(hours=hours) and str(symbol).split("_")[0]=="fog":
+            return "POSSIBLE"
+        if valid(frac,25,100):
+            return "POSSIBLE"
+        if not (valid(rh,0,100) and valid(wind,0,150) and valid(t,-100,65)):
+            return None
+        if rh>=90 and wind*3.6<=10 and (dew is None or (valid(dew,-100,t) and t-dew<=2)):
+            return "POSSIBLE"
+        if rh<80 and (dew is None or (valid(dew,-100,t) and t-dew>3)):
+            return "WEAK"
+        return "UNCERTAIN"
+
     def window_check(self,lat,lng,target):
         packet=getattr(self,"_windows",{}).get(_grid_key(lat,lng))
         if not packet or time.monotonic()-packet[3]>2700:
