@@ -59,7 +59,7 @@ export const limitedColor = '#B34679';
 export const single = p => p.modelCheck==='SINGLE' || p.visibilityModel==='WeatherAPI.com';
 export const limitedLow = p => !p.warningAtEta && Number.isFinite(p.riskScore) && p.riskScore<25 &&
   Number.isFinite(p.visibilityMeters) && !['STALE_CACHE','UNAVAILABLE','OUT_OF_RANGE'].includes(p.dataStatus) &&
-  (single(p) || p.modelCheck==='SPLIT' || p.signals?.includes('MIST'));
+  (single(p) || p.modelCheck==='SPLIT' || p.signals?.some(k=>['MIST','MET_FOG','MET_MOISTURE','AIRPORT_CAUTION'].includes(k)));
 
 export function forecastColor(layer,a,b=a) {
   if (!a || !b) return unknown;
@@ -81,6 +81,10 @@ export function pointEvidence(p,hi=false) {
   const words=[];
   if (limitedLow(p)) words.push(hi?'सीमित भरोसा':'Limited confidence');
   if (p.warningAtEta) words.push(hi?'आधिकारिक चेतावनी':'Official warning at ETA');
+  if (p.signals?.includes('COOLING')) words.push(hi?'तापमान ओसांक के करीब आ रहा है':'Cooling toward the dew point');
+  if (p.signals?.includes('MET_FOG')) words.push(hi?'MET Norway में कोहरे का संकेत':'MET Norway indicates possible fog');
+  if (p.signals?.includes('MET_MOISTURE')) words.push(hi?'MET Norway में अधिक नमी और हल्की हवा':'MET Norway forecasts humid, calm conditions');
+  if (p.signals?.includes('AIRPORT_CAUTION')) words.push(hi?'नज़दीकी हवाई अड्डे पर कोहरा या कम दृश्यता संभव':'Possible fog or reduced visibility at a nearby airport');
   if (p.signals?.includes('MIST')) words.push(hi?'धुंध का अनुमान':'Mist forecast near ETA');
   if (p.signals?.includes('FOG_CODE')) words.push(hi?'कोहरे का पूर्वानुमान':'Fog forecast near ETA');
   if (p.signals?.includes('REDUCED_VISIBILITY')) words.push(hi?'कम दृश्यता':'Reduced visibility');

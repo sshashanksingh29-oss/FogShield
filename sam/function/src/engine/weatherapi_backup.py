@@ -38,11 +38,19 @@ def _hour(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
 
 
-def parse(data):
+def parse(data, requested=None):
+    if requested is not None and "location" in data:
+        from .sampler import haversine_km
+        lat,lon = map(float, requested.split(","))
+        a,b = (number(data["location"].get(k)) for k in ("lat","lon"))
+        if a is None or b is None or not (-90<=a<=90 and -180<=b<=180) or haversine_km(lat,lon,a,b)>20:
+            return None
     rows = {}
     for day in data["forecast"]["forecastday"]:
         for h in day["hour"]:
             t = _hour(h["time_epoch"])
+            if t in rows:
+                return None
             km = number(h.get("vis_km"))
             rows[t] = dict(time=t, visibility=km*1000 if km is not None and km >= 0 else None,
                            temperature_2m=number(h.get("temp_c")),
@@ -82,7 +90,7 @@ def lookup(client, key, q, deadline):
                     _resume = max(_resume, time.monotonic()+max(60,delay))
                 logging.warning("WeatherAPI.com paused after HTTP %s", response.status_code)
             return None
-        fields = parse(response.json())
+        fields = parse(response.json(),q)
         if not fields:
             return None
     except (httpx.HTTPError, ValueError, KeyError, TypeError, ArithmeticError, OSError, AttributeError):

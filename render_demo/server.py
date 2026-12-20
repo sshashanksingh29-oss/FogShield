@@ -79,6 +79,11 @@ def validate(data):
 
 
 class PublicWeather(analyze_route.OpenMeteoClient):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        from src.engine import station_check
+        self.station_jobs = station_check.start()
+
     def fill_missing_visibility(self, series, samples):
         from src.engine.weatherapi_backup import fill
         if not hasattr(self, "backup_deadline"):

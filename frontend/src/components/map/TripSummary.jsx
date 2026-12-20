@@ -67,6 +67,14 @@ export function TripSummary({route,hi,layer}) {
     singleCount?tr('Only one visibility forecast at '+singleCount+' of '+pts.length+' checkpoints',
       pts.length+' में से '+singleCount+' स्थानों पर दृश्यता का एक ही पूर्वानुमान'):null;
   const messages=[];
+  const has=k=>pts.some(p=>p.signals?.includes(k));
+  const near=pts.find(p=>p.airport?.caution)||pts.find(p=>p.airport?.mist)||pts.find(p=>p.airport);
+  const air=near?.airport, audit=s.verification;
+  const met=pts.filter(p=>p.metCheck).length;
+  if(air?.caution) messages.push(tr('A nearby airport forecast includes possible fog or visibility below 1 km.','पास के हवाई अड्डे पर कोहरा या 1 किमी से कम दृश्यता संभव है।'));
+  if(has('MET_FOG')) messages.push(tr('MET Norway indicates possible fog along the route.','MET Norway के अनुसार रास्ते में कोहरा संभव है।'));
+  else if(has('MET_MOISTURE')) messages.push(tr('MET Norway forecasts high humidity and light wind.','MET Norway के अनुसार नमी अधिक और हवा हल्की हो सकती है।'));
+  if(has('COOLING')) messages.push(tr('The forecast shows moist air cooling toward the dew point in light wind.','हल्की हवा में नम हवा का तापमान ओसांक के करीब पहुँच सकता है।'));
   if(mist) messages.push(tr('Mist is forecast near a checkpoint.','मार्ग पर धुंध का अनुमान है।'));
   if(!h) messages.push(tr('Fog risk unknown. Try again later.','कोहरे का जोखिम अज्ञात है। बाद में फिर कोशिश करें।'));
   if(route.isMockRoute) messages.push(tr('Demo route with approximate distances.','डेमो मार्ग की दूरी अनुमानित है।'));
@@ -115,6 +123,22 @@ export function TripSummary({route,hi,layer}) {
         {warning && s.officialWarnings?.map((w,i)=>w.headline && <p key={i} className="mt-1 font-medium">{w.headline}</p>)}
       </div>
     </div>
+    {s.airportFeed && <details className="mt-3 text-sm leading-6">
+      <summary className="cursor-pointer font-semibold text-teal-700 dark:text-teal-300">
+        {tr('Weather checks','मौसम की जाँच')} · MET Norway {met}/{Math.min(3,pts.length)} · {air?air.station:tr('No matching airport forecast','हवाई अड्डे का उपयुक्त अनुमान नहीं मिला')}
+      </summary>
+      <p>{tr('MET Norway checks the start, midpoint and end within 30 minutes of arrival.','MET Norway से शुरुआत, मध्य और अंत में पहुँचने के 30 मिनट के भीतर के अनुमान जाँचे जाते हैं।')}</p>
+      {air?<p>{tr('Airport forecast','हवाई अड्डे का पूर्वानुमान')} · {air.station} · {air.km} km {tr('from checkpoint','स्थान से दूर')} · {near.etaIst}
+        {air.conditional && tr(' · Temporary or conditional',' · अस्थायी या सशर्त')}
+        {air.mist && tr(' · Mist',' · धुंध')}
+        {air.metres!=null && <> · {air.atLeast?'≥':'≈'}{air.metres} m</>}
+        {' · '}{tr('Airport conditions can differ from the road or railway.','सड़क या रेल मार्ग पर मौसम अलग हो सकता है।')}</p>:
+        <p>{s.airportFeed==='UNAVAILABLE'?tr('Airport feed unavailable.','हवाई अड्डे का डेटा उपलब्ध नहीं है।'):tr('No airport forecast matched within 20 km at arrival.','आगमन के समय 20 किमी के भीतर कोई उपयुक्त अनुमान नहीं मिला।')}</p>}
+      {audit && <p>{tr('Server-wide visibility comparisons since restart','सर्वर फिर शुरू होने से अब तक की दृश्यता तुलना')} · {audit.count}
+        {audit.count>0 && <> · {tr('Mean absolute error','औसत निरपेक्ष त्रुटि')} {audit.maeM} m
+        {audit.lowCount>0 && <> · {tr('Missed cases below 1 km','1 किमी से कम दृश्यता के छूटे मामले')} {audit.misses}/{audit.lowCount}</>}</>}
+        {' · '}{tr('Uses later airport reports within 5 km and 15 minutes. Road visibility remains unverified.','5 किमी और 15 मिनट के भीतर की बाद की हवाई अड्डा रिपोर्ट से तुलना। सड़क की दृश्यता की पुष्टि नहीं हुई है।')}</p>}
+    </details>}
     <details className="group mt-2 text-xs leading-5 text-slate-600 dark:text-slate-300">
       <summary className="inline-flex cursor-pointer items-center gap-1 py-1 font-semibold text-teal-700 dark:text-teal-300">
         {tr('How this forecast was calculated','यह अनुमान कैसे लगाया गया')}<ChevronDown size={14} className="group-open:rotate-180"/>

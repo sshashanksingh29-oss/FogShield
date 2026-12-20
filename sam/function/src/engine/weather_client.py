@@ -69,7 +69,7 @@ def split_models(item):
 
 
 MET_NO_URL = "https://api.met.no/weatherapi/locationforecast/2.0/complete"
-MET_NO_USER_AGENT = "FogShieldStudentPrototype/1.0 (https://github.com/fogshield)"
+MET_NO_USER_AGENT = "FogShieldStudentPrototype/1.0 (https://fogshield.onrender.com)"
 
 
 @dataclass(frozen=True)
@@ -91,6 +91,7 @@ class WeatherSnapshot:
     low_cloud_pct: float | None = None
     visibility_hours: tuple = ()
     mist: bool = False
+    cooling: bool = False
 
 
 class WeatherCacheBackend:
@@ -125,12 +126,8 @@ def _hourly_covers_span(hourly_data: dict[str, Any], start_utc: datetime, end_ut
 
 
 def _lerp_optional(a: Any, b: Any, weight: float) -> float | None:
-    if a is None and b is None:
+    if a is None or b is None:
         return None
-    if a is None:
-        return float(b)
-    if b is None:
-        return float(a)
     return round(float(a) + (float(b) - float(a)) * weight, 2)
 
 
@@ -186,8 +183,21 @@ def extract_snapshot_for_time(
     effective_status = data_status
 
     def _pick(key: str, idx: int) -> Any:
-        arr = hourly_data.get(key) or []
-        return arr[idx] if idx < len(arr) else None
+        arr = hourly_data.get(key)
+        if not isinstance(arr,(tuple,list)) or idx < 0 or idx >= len(arr):
+            return None
+        v = arr[idx]
+        if key == "mist":
+            return v is True
+        if type(v) not in (float,int) or not math.isfinite(v):
+            return None
+        if key=="relative_humidity_2m" and not 0<=v<=100:
+            return None
+        if key in ("wind_speed_10m","precipitation") and v<0:
+            return None
+        if key in ("temperature_2m","dew_point_2m") and not -100<=v<=65:
+            return None
+        return v
 
     span_sec = (parsed_times[after_idx] - parsed_times[before_idx]).total_seconds()
     if span_sec > 3600:
@@ -227,7 +237,18 @@ def extract_snapshot_for_time(
         precip = _pick("precipitation", best_idx)
         raw_code = _pick("weather_code", best_idx)
 
+    # Compare forecasts at the same location two hours apart. No hour-of-day prior.
+    prev = before_idx-2
+    cooling = False
+    if prev>=0 and (parsed_times[before_idx]-parsed_times[prev]).total_seconds()==7200:
+        t0,d0 = _pick("temperature_2m",prev),_pick("dew_point_2m",prev)
+        t1,d1 = _pick("temperature_2m",before_idx),_pick("dew_point_2m",before_idx)
+        if None not in (t0,d0,t1,d1) and t0>=d0 and t1>=d1:
+            cooling = t0-t1>=1 and (t0-d0)-(t1-d1)>=0.5
+    if temp is not None and dew is not None and dew>temp+0.5:
+        dew = None
     return WeatherSnapshot(
+        cooling=cooling,
         visibility_m=round(float(vis), 1) if vis is not None else None,
         temperature_c=round(float(temp), 1) if temp is not None else None,
         dew_point_c=round(float(dew), 1) if dew is not None else None,
@@ -538,7 +559,7 @@ class MetNoClient:
             key=lambda item: abs((_parse_utc_hour(item["time"]) - target_utc).total_seconds()),
         )
         gap_hours = abs((_parse_utc_hour(best["time"]) - target_utc).total_seconds()) / 3600.0
-        if gap_hours > 6.0:
+        if gap_hours > 0.5:
             return {
                 "dataStatus": "OUT_OF_RANGE",
                 "sourceName": "MET Norway",
@@ -551,19 +572,25 @@ class MetNoClient:
             }
 
         details = best.get("data", {}).get("instant", {}).get("details", {})
+        def value(key,low,high):
+            x = details.get(key)
+            return x if type(x) in (int,float) and low<=x<=high else None
+        wind = value("wind_speed",0,150)
+        symbol = best.get("data",{}).get("next_1_hours",{}).get("summary",{}).get("symbol_code","")
         return {
             "dataStatus": status,
             "sourceName": "MET Norway",
             "fetchedAtIso": fetched_at,
             "forecastTimeIso": best["time"],
-            "fogAreaFraction": details.get("fog_area_fraction"),
-            "lowCloudPct": details.get("cloud_area_fraction_low"),
-            "humidityPct": details.get("relative_humidity"),
-            "dewPointC": details.get("dew_point_temperature"),
-            "temperatureC": details.get("air_temperature"),
+            "fogSymbol": str(symbol).split("_")[0]=="fog",
+            "fogAreaFraction": value("fog_area_fraction",0,100),
+            "lowCloudPct": value("cloud_area_fraction_low",0,100),
+            "humidityPct": value("relative_humidity",0,100),
+            "dewPointC": value("dew_point_temperature",-100,65),
+            "temperatureC": value("air_temperature",-100,65),
             "windSpeedKmh": (
-                round(float(details["wind_speed"]) * 3.6, 1)
-                if details.get("wind_speed") is not None
+                round(wind * 3.6, 1)
+                if wind is not None
                 else None
             ),
         }

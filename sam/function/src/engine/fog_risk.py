@@ -196,6 +196,14 @@ def compute_point_risk(snapshot: WeatherSnapshot) -> dict[str, Any]:
     if snapshot.weather_code in (45,48):
         weighted = max(weighted, 25)
         signals.append("FOG_CODE")
+    # A cooling trend only qualifies together with moist, nearly saturated
+    # air and light wind. Preserve the existing caution floor.
+    if (snapshot.cooling and snapshot.humidity_pct is not None and snapshot.humidity_pct>=90
+            and snapshot.wind_speed_kmh is not None and snapshot.wind_speed_kmh<=10
+            and snapshot.temperature_c is not None and snapshot.dew_point_c is not None
+            and 0<=snapshot.temperature_c-snapshot.dew_point_c<=2):
+        signals.append("COOLING")
+        weighted = max(weighted,25)
     if (pers_score >= 70 and snapshot.humidity_pct is not None
             and snapshot.temperature_c is not None and snapshot.dew_point_c is not None
             and snapshot.wind_speed_kmh is not None):
@@ -256,6 +264,7 @@ def _evaluate_points_at_offset(
     sampled_points: list[SampledPoint],
     series_by_point: list[dict[str, Any]],
     offset_hours: int,
+    airports=(),
 ) -> list[dict[str, Any]]:
     evaluated: list[dict[str, Any]] = []
     shift = timedelta(hours=offset_hours)
@@ -295,6 +304,13 @@ def _evaluate_points_at_offset(
             comparison = "SPLIT"
         else:
             comparison = "SAME_BAND"
+        if airports:
+            from .station_check import match_taf
+            airport = match_taf(point, shifted_eta.timestamp(), airports)
+            if airport:
+                risk["airport"] = airport
+                if airport["caution"]:
+                    risk["signals"].append("AIRPORT_CAUTION")
         evaluated.append(
             {
                 "index": point.index,
@@ -376,7 +392,7 @@ def _summarize_evaluated_points(
         sources_used.append(
             {
                 "name": "MET Norway",
-                "role": "Secondary Fog Fraction Check",
+                "role": "Midpoint weather check",
                 "status": met_status,
                 "fetchedAtIso": secondary_metno.get("fetchedAtIso"),
             }
@@ -432,11 +448,12 @@ def _summarize_evaluated_points(
     # Determine Forecast Agreement & Advisory Guard (never show unqualified all-clear on conflict)
     has_warning = len(official_warnings) > 0
     secondary_fog_signal = met_fog_fraction is not None and float(met_fog_fraction) >= 25.0
+    external = any(set(p.get("signals",[])) & {"AIRPORT_CAUTION","MET_FOG","MET_MOISTURE"} for p in points)
     if has_warning:
         agreement = "CONFLICTING_OFFICIAL_WARNING"
         advisory_status = "WARNING_ACTIVE"
         can_all_clear = False
-    elif (secondary_fog_signal or dense_community_fog) and band_info["band"] in ("LOW","MODERATE"):
+    elif (external or secondary_fog_signal or dense_community_fog) and band_info["band"] in ("LOW","MODERATE"):
         agreement = "CONFLICTING_SOURCES"
         advisory_status = "CAUTION_MIXED_SIGNALS"
         can_all_clear = False
@@ -474,6 +491,10 @@ def _summarize_evaluated_points(
     fog_points = [p for p in points if "FOG_CODE" in p.get("signals",[])]
     if any("MIST" in p.get("signals",[]) for p in points):
         factors.append("Mist forecast near arrival. Mist can reduce visibility without dense fog.")
+    if any("COOLING" in p.get("signals",[]) for p in points):
+        factors.append("Cooling toward the dew point with high humidity and light wind raises formation potential.")
+    if any("AIRPORT_CAUTION" in p.get("signals",[]) for p in points):
+        factors.append("Nearby airport forecast includes fog or visibility under 1 km. Local conditions may differ.")
     if fog_points:
         factors.append(f"The forecast indicates fog in an hour at or around arrival at {len(fog_points)} checkpoints.")
     if any("MOISTURE" in p.get("signals",[]) for p in points):
@@ -569,6 +590,9 @@ def analyze_routes(
     analyzed_routes: list[dict[str, Any]] = []
     primary_departure_windows: list[dict[str, Any]] = []
 
+    station_jobs = vars(weather_client).get("station_jobs") if hasattr(weather_client,"__dict__") else None
+    if station_jobs:
+        from . import station_check
     for route_idx, route in enumerate(routes):
         sampled = route.get("railSamples") or sample_route_coordinates(
             coordinates=route["coordinates"],
@@ -584,17 +608,24 @@ def analyze_routes(
         # Each route keeps its own time span. Check warnings once per journey.
         from concurrent.futures import ThreadPoolExecutor
         mid_point = sampled[len(sampled) // 2]
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        def met_at(p):
+            try:
+                check=met_no_client.fetch_point_forecast(p.lat,p.lng,p.eta_dt)
+                if isinstance(check,dict):
+                    return check
+            except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError):
+                return None
+        with ThreadPoolExecutor(max_workers=4) as pool:
             warnings_job = (pool.submit(warning_provider.fetch_active_fog_warnings)
                             if route_idx == 0 and warning_provider is not None else None)
-            met_job = (pool.submit(met_no_client.fetch_point_forecast,
-                                   mid_point.lat, mid_point.lng, mid_point.eta_dt)
-                       if met_no_client is not None else None)
+            anchors = (mid_point,sampled[0],sampled[-1]) if station_jobs else (mid_point,)
+            met_jobs = {p.index:pool.submit(met_at,p) for p in anchors} if met_no_client is not None else {}
             series = weather_client.fetch_hourly_series(
                 coordinates=coords_for_api, start_dt=min_eta, end_dt=max_eta)
             if hasattr(weather_client, "fill_missing_visibility"):
                 weather_client.fill_missing_visibility(series, sampled)
-            secondary_metno = met_job.result() if met_job else None
+            checks = {i:job.result() for i,job in met_jobs.items()}
+            secondary_metno = checks.get(mid_point.index)
             if warnings_job:
                 all_warnings, warning_status, warning_fetched_at = warnings_job.result()
 
@@ -611,7 +642,27 @@ def analyze_routes(
             else []
         )
 
-        evaluated_points = _evaluate_points_at_offset(sampled, series, offset_hours=0)
+        airports = []
+        if station_jobs:
+            taf,obs = station_check.ready(station_jobs)
+            now = datetime.now(timezone.utc).timestamp()
+            airports = station_check.stations(taf,"taf",now)
+        evaluated_points = _evaluate_points_at_offset(sampled, series, offset_hours=0,airports=airports)
+        for i,check in checks.items():
+            if not check or check.get("dataStatus") not in ("LIVE","CACHED"):
+                continue
+            if not check.get("fogSymbol") and check.get("fogAreaFraction") is None and any(
+                check.get(k) is None for k in ("temperatureC","dewPointC","humidityPct","windSpeedKmh")):
+                continue
+            pt = evaluated_points[i]
+            pt["metCheck"] = check
+            temp,dew,rh,wind = (check.get(k) for k in ("temperatureC","dewPointC","humidityPct","windSpeedKmh"))
+            fraction = check.get("fogAreaFraction")
+            if check.get("fogSymbol") or (isinstance(fraction,(int,float)) and 25<=fraction<=100):
+                pt["signals"].append("MET_FOG")
+            elif (all(type(x) in (int,float) for x in (temp,dew,rh,wind))
+                  and 0<=temp-dew<=1.5 and 93<=rh<=100 and 0<=wind<=9):
+                pt["signals"].append("MET_MOISTURE")
         # Only attach a warning to a point when the alert covers both location and ETA.
         # A text-only regional alert remains a route-level advisory.
         from src.providers.warning_provider import _parse_iso, _point_in_polygon
@@ -631,6 +682,10 @@ def analyze_routes(
             secondary_metno=secondary_metno,
             community_hazards=community_hazards,
         )
+        if station_jobs:
+            summary["airportFeed"] = "UNAVAILABLE" if taf is None else "CHECKED"
+            if not route.get("isMockRoute"):
+                summary["verification"] = station_check.audit(evaluated_points,station_check.stations(obs,"metar",now),now)
         stats = getattr(warning_provider, "check_stats", None)
         if isinstance(stats,dict):
             summary["warningCheck"] = stats
@@ -656,7 +711,7 @@ def analyze_routes(
                 candidate_dep = utc_dep + timedelta(hours=offset)
                 if offset != 0 and candidate_dep < now_utc - timedelta(minutes=30):
                     continue
-                shifted_pts = evaluated_points if offset == 0 else _evaluate_points_at_offset(sampled, series, offset_hours=offset)
+                shifted_pts = evaluated_points if offset == 0 else _evaluate_points_at_offset(sampled, series, offset_hours=offset, airports=airports)
                 shifted_warnings = (
                     match_warnings_for_route(
                         warnings=all_warnings,
@@ -677,7 +732,7 @@ def analyze_routes(
                 )
                 primary_departure_windows.append(
                     {
-                        "modelsConsistent": all(p.get("modelCheck")=="SAME_BAND" for p in shifted_pts),
+                        "modelsConsistent": all(p.get("modelCheck")=="SAME_BAND" and not p.get("signals") for p in shifted_pts),
                         "offsetHours": offset,
                         "departureIso": candidate_dep.isoformat().replace("+00:00", "Z"),
                         "departureIst": candidate_dep.astimezone(IST_TZ).strftime("%H:%M IST"),
