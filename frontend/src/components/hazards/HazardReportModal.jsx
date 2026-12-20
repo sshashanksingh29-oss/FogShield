@@ -1,6 +1,6 @@
 import {choice,options} from './hazardOptions';
-import { useState } from 'react';
-import { Camera, X } from 'lucide-react';
+import { useState, useRef } from 'react';
+import { Camera, X, LocateFixed } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { apiClient } from '../../services/apiClient';
 
@@ -8,17 +8,59 @@ export function HazardReportModal({ open, onClose, onCreated, initialType="DENSE
   const { t, lang } = useLanguage();
   const [hazardType, setHazardType] = useState(initialType);
   const [severity, setSeverity] = useState('HIGH');
-  const [lat, setLat] = useState(community?'':'27.825');
-  const [lng, setLng] = useState(community?'':'77.675');
+  const [lat, setLat] = useState('');
+  const [lng, setLng] = useState('');
   const [description, setDescription] = useState('');
   const [file, setFile] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  const hi = lang === 'hi';
+  const [locating, setLocating] = useState(false);
+  const [locationNote, setLocationNote] = useState('');
+  const lookup = useRef(0);
+
+  function resetLocation() {
+    lookup.current++;
+    setLocating(false);
+    setLocationNote('');
+  }
+
+  function locate() {
+    const token = ++lookup.current;
+    setLocationNote('');
+    setLocating(true);
+    function fail(reason) {
+      if (token !== lookup.current) return;
+      setLocating(false);
+      const messages = {
+        1: ['Location blocked. Allow location in site settings or enter coordinates below.', 'लोकेशन बंद है। साइट सेटिंग में अनुमति दें या नीचे स्थान भरें।'],
+        2: ['Location unavailable. Check location settings or enter coordinates below.', 'स्थान नहीं मिला। लोकेशन सेटिंग जाँचें या नीचे स्थान भरें।'],
+        3: ['Location timed out. Try again or enter coordinates below.', 'समय समाप्त हो गया। फिर कोशिश करें या नीचे स्थान भरें।']
+      };
+      setLocationNote((messages[reason?.code] || messages[2])[hi ? 1 : 0]);
+    }
+    try {
+      navigator.geolocation.getCurrentPosition(({coords}) => {
+        if (token !== lookup.current) return;
+        const {latitude, longitude, accuracy} = coords;
+        if (!Number.isFinite(latitude) || Math.abs(latitude)>90 ||
+            !Number.isFinite(longitude) || Math.abs(longitude)>180) return fail();
+        setLat(latitude.toFixed(community ? 3 : 5));
+        setLng(longitude.toFixed(community ? 3 : 5));
+        setLocating(false);
+        const radius = Number.isFinite(accuracy) && accuracy>0
+          ? (hi ? 'डिवाइस की सटीकता लगभग ±' + Math.ceil(accuracy) + ' मीटर। ' : 'Device accuracy about ±' + Math.ceil(accuracy) + ' m. ') : '';
+        setLocationNote(radius + (hi ? 'जाँचें कि यह खतरे का सही स्थान है।' : 'Check that this is where you saw the hazard.'));
+      }, fail, {enableHighAccuracy:true, timeout:12000, maximumAge:0});
+    } catch { fail(); }
+  }
+
   if (!open) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (locating || submitting) return;
     setError('');
     setSubmitting(true);
     try {
@@ -99,6 +141,17 @@ export function HazardReportModal({ open, onClose, onCreated, initialType="DENSE
             </div>
           </div>
 
+          <div>
+            <button type="button" disabled={submitting} onClick={locating ? resetLocation : locate}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-teal-600 bg-teal-50 px-3 py-2.5 text-sm font-semibold text-teal-800 hover:bg-teal-100 dark:bg-navy-800 dark:text-teal-300">
+              <LocateFixed size={18} aria-hidden="true"/>
+              {locating ? (hi?'स्थान खोज रहे हैं… रद्द करें':'Finding location… Cancel') : (hi?'मेरा वर्तमान स्थान भरें':'Use my current location')}
+            </button>
+            <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300" role="status">
+              {locationNote || (hi?'एक बार स्थान भरें या नीचे खुद लिखें।':'Fills the coordinates once. You can also type them below.')}
+            </p>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="hz-lat" className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
@@ -108,7 +161,7 @@ export function HazardReportModal({ open, onClose, onCreated, initialType="DENSE
                 type="number"
                 step="any" min="-90" max="90" placeholder="27.825"
                 value={lat}
-                onChange={(e) => setLat(e.target.value)}
+                onChange={(e) => { resetLocation(); setLat(e.target.value); }}
                 required
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-navy-700 dark:bg-navy-800 dark:text-white"
               />
@@ -121,7 +174,7 @@ export function HazardReportModal({ open, onClose, onCreated, initialType="DENSE
                 type="number"
                 step="any" min="-180" max="180" placeholder="77.675"
                 value={lng}
-                onChange={(e) => setLng(e.target.value)}
+                onChange={(e) => { resetLocation(); setLng(e.target.value); }}
                 required
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-navy-700 dark:bg-navy-800 dark:text-white"
               />
@@ -171,7 +224,7 @@ export function HazardReportModal({ open, onClose, onCreated, initialType="DENSE
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || locating}
               className="rounded-xl bg-tealbrand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-tealbrand-700 disabled:opacity-50"
             >
               {submitting ? '...' : t('hazards.submitReport')}
