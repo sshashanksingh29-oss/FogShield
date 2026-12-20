@@ -1,4 +1,4 @@
-"""Read-only HTTP adapter for FogShield's SAM planner modules."""
+"""HTTP adapter for FogShield's SAM planner modules."""
 import json
 import os
 import time
@@ -22,6 +22,8 @@ from src.common.mock_routes import MOCK_PLACES
 from src.handlers import analyze_route, geocode_search
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+from community import router as community_router
+app.include_router(community_router)
 app.add_middleware(GZipMiddleware, minimum_size=2048, compresslevel=1)
 app.mount("/assets", StaticFiles(directory="dist/assets"))
 gates = {"road": asyncio.Lock(), "train": asyncio.Lock()}
@@ -42,7 +44,7 @@ def home():
     # Let the official feed refresh while the visitor fills out the form.
     # No trip coordinates or paid weather calls are involved.
     EarlyWarnings()
-    return FileResponse("dist/index.html", headers={"Cache-Control": "no-cache"})
+    return FileResponse("dist/index.html", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/healthz")

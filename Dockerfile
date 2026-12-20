@@ -12,9 +12,9 @@ FROM python:3.13-slim
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY sam/function/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt boto3 fastapi uvicorn
+RUN pip install --no-cache-dir -r requirements.txt boto3 fastapi uvicorn "pillow>=12,<15"
 COPY sam/function/src ./src
-COPY render_demo/server.py ./
+COPY render_demo/server.py render_demo/community.py ./
 COPY --from=ui /ui/dist ./dist
 USER 10001
 EXPOSE 10000

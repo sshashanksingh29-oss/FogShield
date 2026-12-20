@@ -1,3 +1,5 @@
+import {choice} from './hazardOptions';
+import {useLanguage} from '../../context/LanguageContext';
 import { AlertTriangle, Clock, MapPin } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
 
@@ -8,6 +10,7 @@ const SEV_STYLES = {
 };
 
 export function HazardCard({ hazard }) {
+  const {lang}=useLanguage();
   const imageSrc = hazard.imageUrl
     ? hazard.imageUrl.startsWith('http')
       ? hazard.imageUrl
@@ -15,13 +18,13 @@ export function HazardCard({ hazard }) {
     : null;
 
   return (
-    <article className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-navy-700 dark:bg-navy-900">
+    <article className="min-w-0 break-words flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-navy-700 dark:bg-navy-900">
       <div>
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
             <h3 className="text-sm font-bold text-navy-900 dark:text-white">
-              {hazard.hazardType.replace(/_/g, ' ')}
+              {choice(hazard.hazardType)?.[lang==='hi'?2:1] || hazard.hazardType.replace(/_/g, ' ')}
             </h3>
           </div>
           <span
@@ -39,7 +42,7 @@ export function HazardCard({ hazard }) {
 
         {imageSrc && (
           <img
-            src={imageSrc}
+            loading="lazy" src={imageSrc}
             alt={hazard.hazardType}
             className="mt-3 h-36 w-full rounded-xl object-cover"
           />
@@ -54,9 +57,9 @@ export function HazardCard({ hazard }) {
         <span className="inline-flex items-center gap-1">
           <Clock className="h-3.5 w-3.5" />
           {new Date(hazard.createdAt).toLocaleTimeString([], {
-            hour: '2-digit',
+            timeZone:'Asia/Kolkata', hour: '2-digit',
             minute: '2-digit',
-          })}
+          })} IST
         </span>
       </div>
     </article>

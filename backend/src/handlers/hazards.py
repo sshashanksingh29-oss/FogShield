@@ -12,7 +12,7 @@ from src.common.response import api_response, parse_json_body
 from src.providers.dynamo_repo import get_repository
 from src.providers.storage_alerts import get_storage_alert_service
 
-VALID_HAZARD_TYPES = {"DENSE_FOG", "LOW_VISIBILITY_INCIDENT", "WATERLOGGING", "ROADWORK"}
+VALID_HAZARD_TYPES = {'DENSE_FOG', 'ACCIDENT', 'ROADWORK', 'POTHOLE', 'WATERLOGGING', 'ROAD_CLOSED', 'LOW_VISIBILITY_INCIDENT', 'SMOKE_DUST', 'BREAKDOWN', 'ANIMALS', 'DEBRIS', 'SLIPPERY', 'TRAFFIC', 'SIGNAL_OUT', 'OTHER'}
 VALID_SEVERITIES = {"LOW", "MEDIUM", "HIGH"}
 
 

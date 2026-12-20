@@ -1,3 +1,4 @@
+import {HazardsPage} from './pages/HazardsPage';
 import {useState} from 'react';
 import {BrowserRouter,Link,Routes,Route} from 'react-router-dom';
 import {Menu,ArrowRight} from 'lucide-react';
@@ -24,14 +25,14 @@ function List({notes=false, dashboard=false}){
     <h1 className="text-2xl font-bold">{t(notes?'nav.hazards':dashboard?'nav.dashboard':'nav.saved')}</h1>
     {dashboard && <div className="grid gap-4 sm:grid-cols-2">
       <Link className={card} to="/saved">{t('nav.saved')} · {items.length}</Link>
-      <Link className={card} to="/hazards">{t('nav.hazards')} · {tr('My notes','मेरे नोट्स')}</Link>
+      <Link className={card} to="/hazards">{t('nav.hazards')} · {tr('Community reports','सामुदायिक रिपोर्ट')}</Link>
     </div>}
     <p>{tr('Saved only in this browser. No account sync or alerts.','केवल इस ब्राउज़र में सहेजा जाता है। सिंक या अलर्ट उपलब्ध नहीं हैं।')}</p>
     {notes ? <form className={card+' space-y-3'} onSubmit={e=>{
       e.preventDefault();const field=e.currentTarget.elements.note;
       if(field.value.trim() && update([{id:Date.now(),text:field.value.trim()},...items])) field.value='';
     }}>
-      <p>{tr('Private notes only. No live hazard feed or public reporting.','केवल निजी नोट्स। लाइव जानकारी या सार्वजनिक रिपोर्टिंग उपलब्ध नहीं है।')}</p>
+      <p>{tr('These notes stay private.','ये नोट्स निजी हैं।')}</p>
       <label className="block">{tr('Location and hazard','स्थान और खतरा')}
         <input name="note" required maxLength={250} className="mt-2 block w-full rounded-lg border bg-transparent p-3"/>
       </label>
@@ -78,7 +79,7 @@ function Demo(){
         <Route path="/planner" element={<PlannerPage/>}/>
         <Route path="/dashboard" element={<List dashboard/>}/>
         <Route path="/saved" element={<List/>}/>
-        <Route path="/hazards" element={<List key="notes" notes/>}/>
+        <Route path="/hazards" element={<><HazardsPage community/><details className="mt-6 text-sm"><summary className="cursor-pointer">{lang==='hi'?'मेरे निजी नोट्स':'My private notes'}</summary><List key="notes" notes/></details></>}/>
       </Routes>
       <footer className="mt-6 text-xs">Routing via OSRM and <a className="underline" href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>
         {' · '}<a className="underline" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>

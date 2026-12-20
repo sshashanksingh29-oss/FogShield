@@ -1,14 +1,15 @@
+import {choice,options} from './hazardOptions';
 import { useState } from 'react';
 import { Camera, X } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { apiClient } from '../../services/apiClient';
 
-export function HazardReportModal({ open, onClose, onCreated }) {
-  const { t } = useLanguage();
-  const [hazardType, setHazardType] = useState('DENSE_FOG');
+export function HazardReportModal({ open, onClose, onCreated, initialType="DENSE_FOG", community=false }) {
+  const { t, lang } = useLanguage();
+  const [hazardType, setHazardType] = useState(initialType);
   const [severity, setSeverity] = useState('HIGH');
-  const [lat, setLat] = useState('27.825');
-  const [lng, setLng] = useState('77.675');
+  const [lat, setLat] = useState(community?'':'27.825');
+  const [lng, setLng] = useState(community?'':'77.675');
   const [description, setDescription] = useState('');
   const [file, setFile] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -21,6 +22,7 @@ export function HazardReportModal({ open, onClose, onCreated }) {
     setError('');
     setSubmitting(true);
     try {
+      if(!description.trim()) throw new Error('Enter observation details.');
       let imageKey = null;
       if (file) {
         if (file.size > 5 * 1024 * 1024) {
@@ -52,61 +54,59 @@ export function HazardReportModal({ open, onClose, onCreated }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/70 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-navy-700 dark:bg-navy-900">
+      <div role="dialog" aria-modal="true" aria-label={t('hazards.reportBtn')} className="max-h-[90dvh] overflow-y-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-navy-700 dark:bg-navy-900">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-lg font-bold text-navy-900 dark:text-white">
             {t('hazards.reportBtn')}
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            aria-label={t('common.cancel')} disabled={submitting} onClick={onClose}
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-navy-800"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
+        {community && <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">{lang==='hi'?'स्थान, विवरण और फोटो सार्वजनिक होंगे। निजी जानकारी साझा न करें।':'Your location coordinates, details and photo will be public. Avoid personal information.'}</p>}
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <label htmlFor="hz-type" className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('hazards.typeLabel')}
               </label>
-              <select
+              <select id="hz-type"
                 value={hazardType}
                 onChange={(e) => setHazardType(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-navy-700 dark:bg-navy-800 dark:text-white"
               >
-                <option value="DENSE_FOG">Dense Fog Patch</option>
-                <option value="LOW_VISIBILITY_INCIDENT">Low-Visibility Incident</option>
-                <option value="WATERLOGGING">Waterlogging</option>
-                <option value="ROADWORK">Roadwork / Diversion</option>
+                {options.map(([code,en,hi])=><option key={code} value={code}>{lang==='hi'?hi:en}</option>)}
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <label htmlFor="hz-severity" className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('hazards.severityLabel')}
               </label>
-              <select
+              <select id="hz-severity"
                 value={severity}
                 onChange={(e) => setSeverity(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-navy-700 dark:bg-navy-800 dark:text-white"
               >
-                <option value="LOW">Low</option>
-                <option value="MEDIUM">Medium</option>
-                <option value="HIGH">High</option>
+                <option value="LOW">{lang==='hi'?'कम':'Low'}</option>
+                <option value="MEDIUM">{lang==='hi'?'मध्यम':'Medium'}</option>
+                <option value="HIGH">{lang==='hi'?'अधिक':'High'}</option>
               </select>
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <label htmlFor="hz-lat" className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('hazards.latLabel')}
               </label>
-              <input
+              <input id="hz-lat"
                 type="number"
-                step="0.0001"
+                step="any" min="-90" max="90" placeholder="27.825"
                 value={lat}
                 onChange={(e) => setLat(e.target.value)}
                 required
@@ -114,12 +114,12 @@ export function HazardReportModal({ open, onClose, onCreated }) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <label htmlFor="hz-lng" className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('hazards.lngLabel')}
               </label>
-              <input
+              <input id="hz-lng"
                 type="number"
-                step="0.0001"
+                step="any" min="-180" max="180" placeholder="77.675"
                 value={lng}
                 onChange={(e) => setLng(e.target.value)}
                 required
@@ -129,25 +129,29 @@ export function HazardReportModal({ open, onClose, onCreated }) {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <label htmlFor="hz-desc" className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
               {t('hazards.descLabel')}
             </label>
-            <textarea
-              rows={3}
+            <textarea id="hz-desc"
+              rows={3} maxLength={250}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               required
-              placeholder="Describe visibility distance or lane blockage..."
+              placeholder={lang==='hi'?'अपने शब्दों में लिखें…':'Describe what you saw…'}
+              aria-describedby="hazard-example" 
               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-navy-700 dark:bg-navy-800 dark:text-white"
             />
+            <p id="hazard-example" className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+              {hazardType!=='OTHER' && (lang==='hi'?'उदाहरण — ':'Example — ')}{choice(hazardType)[lang==='hi'?4:3]}
+            </p>
           </div>
 
           <div>
-            <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <label htmlFor="hz-photo" className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
               <Camera className="h-3.5 w-3.5" />
               {t('hazards.photoLabel')}
             </label>
-            <input
+            <input id="hz-photo"
               type="file"
               accept="image/jpeg,image/png,image/webp"
               onChange={(e) => setFile(e.target.files?.[0] || null)}
@@ -160,7 +164,7 @@ export function HazardReportModal({ open, onClose, onCreated }) {
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={onClose}
+              disabled={submitting} onClick={onClose}
               className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-navy-700 dark:text-slate-300 dark:hover:bg-navy-800"
             >
               {t('common.cancel')}

@@ -20,3 +20,12 @@ if(demo.includes('apiClient.createJourney') || demo.includes('    runAnalysis();
 writeFileSync(path,demo);
 const side='src/components/layout/Sidebar.jsx';
 writeFileSync(side,readFileSync(side,'utf8').replace('Open-Meteo + AWS SAM','Open-Meteo + WeatherAPI.com').replace('Zero-cost winter travel visibility guidance prototype.','Public demo · Render').replace('lg:static','lg:sticky lg:top-0 lg:h-screen shrink-0 overflow-y-auto'));
+
+// Reject a partial update before publishing a mixed version.
+const summary=readFileSync('src/components/map/TripSummary.jsx','utf8');
+if(!demo.includes('<FiveDays') || !summary.includes('Early fog outlook') ||
+   /Why the score changed|Local fog possible/.test(summary) ||
+   !readFileSync('src/App.jsx','utf8').includes('<HazardsPage community')){
+  throw new Error('Incomplete FogShield update. Check frontend/src and render_demo in the repository root.');
+}
+console.log('FogShield build verified: five dates, compact summary, community hazards');
