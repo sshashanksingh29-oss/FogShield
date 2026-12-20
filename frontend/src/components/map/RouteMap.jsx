@@ -1,5 +1,5 @@
 import { TripSummary } from './TripSummary';
-import { modelValue, comparisonLabel, forecastColor, legend, pointEvidence, hourlyText } from './forecastLayers';
+import { limitedColor, limitedLow, modelValue, comparisonLabel, forecastColor, legend, pointEvidence, hourlyText } from './forecastLayers';
 import { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -227,11 +227,11 @@ export function RouteMap({
         el.style.backgroundColor = markerColor;
         if (pt.modelCheck==='SPLIT') el.style.boxShadow='0 0 0 2px #0f172a';
         if (layer==='risk' && pt.visibilityMeters!=null && Number.isFinite(pt.riskScore)) {
-          el.title = pt.distanceKm+' km · '+pt.riskScore+'/100 · '+pt.band;
+          el.title = (limitedLow(pt)?(hi?'सीमित भरोसा · ':'Limited confidence · '):'') + pt.distanceKm+' km · '+pt.riskScore+'/100 · '+pt.band;
         }
         el.setAttribute(
           'aria-label',
-          `Waypoint ${idx + 1}: ${pt.band} risk, visibility ${pt.visibilityMeters ?? 'unknown'} meters`
+          `Waypoint ${idx + 1}: ${limitedLow(pt)?"Limited confidence · ":""} ${pt.band} risk, visibility ${pt.visibilityMeters ?? 'unknown'} meters`
         );
 
         const etaLabel = formatIstTime(pt.etaIso);
@@ -312,6 +312,11 @@ export function RouteMap({
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-4 py-2.5 text-xs dark:border-navy-700 dark:bg-navy-900">
         <div className="flex flex-wrap items-center gap-3">
+          {layer==='risk' && current?.points?.some(limitedLow) &&
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <span className="h-3 w-7 rounded-full" style={{background:limitedColor}}/>
+              {hi?'कम अंक · सीमित भरोसा':'Low score · Limited confidence'}
+            </span>}
           {legend(layer,hi).map(([color,label])=>
             <span key={label} className="inline-flex items-center gap-1.5">
               <span className={layer!=='visibility'?'h-3 w-7 rounded-full':'h-3 w-3 rounded-full'} style={{background:color}}/>{layer==='risk'?label.split(' ')[0]:label}

@@ -40,7 +40,7 @@ export function RouteComparisonList({ routes = [], selectedRouteId, onSelect }) 
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-1">
-                  {!showCautionOverride && <RiskBadge band={summary.band} score={summary.peakRiskScore} size="sm" />}
+                  <RiskBadge band={summary.band} score={summary.peakRiskScore} size="sm" />
                   {(summary.officialWarningActive || showCautionOverride) && (
                     <span className="max-w-52 rounded-lg bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900">
                       {routeNotice(summary,lang==='hi')}

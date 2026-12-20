@@ -23,7 +23,7 @@ const AGREEMENT_STYLES = {
 };
 
 export function FogRiskBreakdown({ route }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   if (!route) return null;
   const s = route.summary || {};
   const warnings = s.officialWarnings || [];
@@ -37,12 +37,12 @@ export function FogRiskBreakdown({ route }) {
           {t('planner.breakdownHeading')}
         </h2>
         <div className="flex flex-wrap items-center gap-2">
-          {s.band==='LOW' && s.canShowAllClear===false ? <span className="font-semibold text-sm">{s.officialWarningActive?'Official warning':'Check conditions'}</span> :
-          <RiskBadge band={s.band} score={s.peakRiskScore} />}
-          {s.canShowAllClear === false && s.band === 'LOW' && (
-            <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
-              {s.officialWarningActive ? 'Warning Override' : 'Caution'}
-            </span>
+          <RiskBadge band={s.band} score={s.peakRiskScore} />
+          {(s.officialWarningActive || s.canShowAllClear===false) && (
+            <strong className="text-sm text-amber-800 dark:text-amber-300">
+              {s.officialWarningActive ? (lang==='hi'?'आधिकारिक चेतावनी':'Official warning') :
+                (lang==='hi'?'सीमित भरोसा':'Limited confidence')}
+            </strong>
           )}
         </div>
       </div>

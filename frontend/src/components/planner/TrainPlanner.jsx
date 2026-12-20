@@ -1,3 +1,4 @@
+import { RiskBadge } from '../common/RiskBadge';
 import { pointEvidence, routeNotice } from '../map/forecastLayers';
 import { useState } from 'react';
 import { ArrowRightLeft } from 'lucide-react';
@@ -64,6 +65,7 @@ export function TrainPlanner({lang}) {
           <div className="flex flex-wrap justify-between gap-2 font-semibold"><span>{r.name}</span>
             <span>{r.stations[0].departure} → {r.stations.at(-1).arrival} IST</span></div>
           <p className="mt-2 text-sm">{r.durationMinutes} min · {hi?'न्यूनतम दृश्यता':'Min visibility'} {metres(r.summary.minVisibilityMeters)} · {r.summary.dataStatus}</p>
+          <RiskBadge band={r.summary.band} score={r.summary.peakRiskScore} size="sm"/>
           <div className="mt-1 text-xs">{routeNotice(r.summary,hi)}</div>
           {r.summary.officialWarningActive&&<strong className="text-red-600">{hi?'मौसम चेतावनी':'Weather warning'}</strong>}
         </button>)}

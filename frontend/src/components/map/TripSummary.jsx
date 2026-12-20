@@ -1,6 +1,6 @@
 import { Clock, Eye, MapPin, CloudFog, Info, AlertTriangle, ChevronDown } from 'lucide-react';
 import { formatIstTime } from '../../utils/istTime';
-import { warningDetails, riskSummary, modelValue } from './forecastLayers';
+import { single, warningDetails, riskSummary, modelValue } from './forecastLayers';
 
 const colours = [
   'text-teal-700 dark:text-teal-300','text-amber-700 dark:text-amber-300',
@@ -57,14 +57,15 @@ export function TripSummary({route,hi,layer}) {
   const lowest=measured.length?Math.min(...measured.map(p=>p.visibilityMeters)):null;
   const peak=h?Math.max(...measured.map(p=>p.riskScore??0)):null;
   const mist=measured.some(p=>p.signals?.includes('MIST'));
-  const uncertain=s.canShowAllClear===false||split||route.isMockRoute||mist;
-  const caution=warning?tr('Official warning','आधिकारिक चेतावनी'):
-    h?.partial?tr('Incomplete coverage','अधूरा पूर्वानुमान'):
-    mist?tr('Mist forecast','धुंध का अनुमान'):
-    s.forecastAgreement==='MOISTURE_CAUTION'?tr('Fog possible','कोहरा संभव'):
-    split||s.forecastAgreement==='CONFLICTING_SOURCES'?tr('Forecasts differ','पूर्वानुमानों में अंतर'):
-    uncertain?tr('Check conditions','स्थिति जाँचें'):null;
-  const qualify=!visibility && h?.band===0 && caution;
+  const singleCount=measured.filter(single).length;
+  const limited=singleCount>0 || s.canShowAllClear===false || split || route.isMockRoute || mist ||
+    h?.partial || !['LIVE','CACHED'].includes(s.warningStatus) || warning ||
+    measured.some(p=>p.modelCheck!=='SAME_BAND');
+  const confidence=limited?tr('Limited','सीमित'):tr('Models agree','मॉडल सहमत हैं');
+  const reason=h?.partial?tr('Incomplete coverage','अधूरा पूर्वानुमान'):
+    split?tr('Forecasts differ','पूर्वानुमानों में अंतर'):
+    singleCount?tr('Only one visibility forecast at '+singleCount+' of '+pts.length+' checkpoints',
+      pts.length+' में से '+singleCount+' स्थानों पर दृश्यता का एक ही पूर्वानुमान'):null;
   const messages=[];
   if(mist) messages.push(tr('Mist is forecast near a checkpoint.','मार्ग पर धुंध का अनुमान है।'));
   if(!h) messages.push(tr('Fog risk unknown. Try again later.','कोहरे का जोखिम अज्ञात है। बाद में फिर कोशिश करें।'));
@@ -95,12 +96,17 @@ export function TripSummary({route,hi,layer}) {
       {h?.partial && <p className="mb-2 font-semibold">{tr('Partial forecast · Only available sections are shown.','अधूरा पूर्वानुमान · केवल उपलब्ध हिस्से दिखाए गए हैं।')}</p>}
       {h ? <dl className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3">
         <div className="col-span-2 sm:col-span-1"><Metric icon={visibility?Eye:CloudFog}
-          label={qualify?tr('Route assessment','मार्ग का आकलन'):visibility?tr('Lowest forecast visibility','सबसे कम अनुमानित दृश्यता'):tr('Highest forecast fog risk','कोहरे का सबसे ज़्यादा अनुमानित जोखिम')}
-          value={qualify?caution:h.value} tone={qualify?'text-amber-700 dark:text-amber-300':visibility?'':colours[h.band]}/></div>
-        <Metric icon={MapPin} label={qualify?tr('Model peak from start','अधिकतम अंक की दूरी'):tr('Distance from start','शुरुआत से दूरी')} value={h.location}/>
-        <Metric icon={Clock} label={qualify?tr('Arrival at model peak','अधिकतम अंक पर पहुँचने का समय'):tr('Expected arrival there','वहाँ पहुँचने का समय')} value={h.time}/>
+          label={visibility?tr('Lowest forecast visibility','सबसे कम अनुमानित दृश्यता'):tr('Peak model fog risk','मॉडल का अधिकतम कोहरा जोखिम')}
+          value={h.value} tone={visibility?'':limited && h.band===0?'text-slate-800 dark:text-slate-100':colours[h.band]}/></div>
+        <Metric icon={MapPin} label={tr('Distance from start','शुरुआत से दूरी')} value={h.location}/>
+        <Metric icon={Clock} label={tr('Expected arrival there','वहाँ पहुँचने का समय')} value={h.time}/>
       </dl> : <p className="font-semibold">{tr('No current forecast for this route','इस मार्ग का ताज़ा पूर्वानुमान उपलब्ध नहीं है')}</p>}
-      {qualify && <p className="mt-2 text-sm">{tr('Low model score at available checkpoints only. Conditions elsewhere may differ.','केवल उपलब्ध स्थानों पर मॉडल अंक कम हैं। अन्य स्थानों पर स्थिति अलग हो सकती है।')}</p>}
+      {h && <div className={'mt-3 rounded-lg p-3 text-sm '+(limited?'bg-amber-50 text-amber-950 dark:bg-amber-950 dark:text-amber-100':'bg-slate-100 dark:bg-slate-800')}>
+        <strong>{tr('Forecast confidence','पूर्वानुमान पर भरोसा')} · {confidence}</strong>
+        {reason && <span> · {reason}</span>}
+        {limited && h.band===0 && !visibility && <p>{tr('Local fog may be missed. Check the IMD forecast before leaving.','स्थानीय कोहरा छूट सकता है। निकलने से पहले IMD का पूर्वानुमान देखें।')}</p>}
+        <p>{tr('Each point uses your estimated arrival time.','हर स्थान पर पहुँचने के अनुमानित समय का पूर्वानुमान दिखता है।')}</p>
+      </div>}
     </div>
     <div className={'mt-3 flex items-start gap-2 rounded-lg px-3 py-2 text-sm '+(warning?'bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-100':'bg-slate-50 text-slate-700 dark:bg-navy-800 dark:text-slate-200')} role={warning?'alert':'status'}>
       <Icon size={16} className="mt-0.5 shrink-0" aria-hidden="true"/>
@@ -114,7 +120,7 @@ export function TripSummary({route,hi,layer}) {
         {tr('How this forecast was calculated','यह अनुमान कैसे लगाया गया')}<ChevronDown size={14} className="group-open:rotate-180"/>
       </summary>
       <div className="space-y-1 pt-1">
-        <p>{tr('The score combines forecast visibility (60%), humidity, dew point and wind (25%), and weather codes and precipitation (15%). Low visibility sets a minimum score. A fog signal, strong moisture conditions, or mist with visibility up to 5 km raises the score to at least 25. These are FogShield rules, not official warning levels.', 'अंक दृश्यता (60%), नमी, ओसांक और हवा (25%) तथा मौसम कोड और वर्षा (15%) से बनते हैं। कम दृश्यता पर न्यूनतम अंक लागू हैं। कोहरे के संकेत, अधिक नमी की अनुकूल स्थिति या 5 किमी तक दृश्यता के साथ धुंध होने पर कम से कम 25 अंक मिलते हैं। ये फ़ॉगशील्ड के नियम हैं, आधिकारिक चेतावनी स्तर नहीं।')}</p>
+        <p>{tr('The model uses forecast visibility, humidity, dew point, wind, weather codes and precipitation. Confidence reflects coverage and agreement between sources.','मॉडल दृश्यता, नमी, ओसांक, हवा, मौसम संकेत और वर्षा का उपयोग करता है। भरोसा उपलब्ध डेटा और स्रोतों की सहमति पर निर्भर करता है।')}</p>
         <p>{tr('Each section uses the higher risk and lower visibility at its ends. If several sections tie, the first stretch is shown. These forecasts cannot confirm road conditions.','हर हिस्से के दोनों सिरों में से ज़्यादा जोखिम और कम दृश्यता दिखाई जाती है। बराबर जोखिम होने पर पहला हिस्सा दिखता है। सड़क की वास्तविक स्थिति अलग हो सकती है।')}</p>
         {c && <p>{tr('Locations with both forecasts','दोनों पूर्वानुमान उपलब्ध')} (GFS + IFS) · {c.SAME_BAND+c.SPLIT}/{pts.length} · {tr('Different risk levels or fog signals','अलग जोखिम या कोहरे के संकेत')} · {c.SPLIT} · {tr('One forecast','एक पूर्वानुमान')} · {c.SINGLE}</p>}
         {split && <p>{tr('First difference','पहला अंतर')} · {split.distanceKm} km · GFS {modelValue(split,'GFS')} / IFS {modelValue(split,'IFS')}</p>}

@@ -1,0 +1,36 @@
+import {it,expect} from 'vitest';
+import {render,screen} from '@testing-library/react';
+import {TripSummary} from '../components/map/TripSummary';
+import {forecastColor,limitedColor,riskShade,unknown} from '../components/map/forecastLayers';
+const pt={distanceKm:0,visibilityMeters:3280,riskScore:6.6,dataStatus:'LIVE',modelCheck:'SINGLE',visibilityModel:'WeatherAPI.com'};
+it('separates the model score from confidence',()=>{
+ render(<TripSummary route={{points:Array(27).fill(pt),summary:{warningStatus:'CACHED',canShowAllClear:false}}} layer="risk"/>);
+ expect(screen.getByText('Low')).toBeTruthy();
+ expect(screen.getByText(/Forecast confidence · Limited/)).toBeTruthy();
+ expect(screen.getByText(/27 of 27/)).toBeTruthy();
+ expect(screen.queryByText('Check conditions')).toBeNull();
+});
+it('keeps warnings visible above limited forecasts',()=>{
+ render(<TripSummary route={{points:[pt],summary:{officialWarningActive:true,officialWarnings:[{headline:'Fog advisory'}]}}} layer="risk"/>);
+ expect(screen.getByRole('alert').textContent).toContain('Fog advisory');
+});
+it('separates uncertain low, high, stale and warning sections',()=>{
+ expect(forecastColor('risk',pt)).toBe(limitedColor);
+ expect(forecastColor('risk',pt,{...pt,riskScore:65})).toBe(riskShade(65));
+ expect(forecastColor('risk',pt,{...pt,dataStatus:'STALE_CACHE'})).toBe(unknown);
+ expect(forecastColor('risk',pt,{...pt,warningAtEta:true})).toBe('#7E22CE');
+ expect(forecastColor('visibility',pt)).toBe('#1e40af');
+});
+for(const [text,point,extra] of [
+ [/Some sections have no fresh forecast/,{...pt,dataStatus:'UNAVAILABLE'},{}],
+ [/Mist is forecast near a checkpoint/,{...pt,signals:['MIST']},{}],
+ [/Forecasts differ/,{...pt,modelCheck:'SPLIT'},{}],
+ [/Local fog is possible/ ,pt,{forecastAgreement:'MOISTURE_CAUTION'}],
+ [/Models agree/,{...pt,modelCheck:'SAME_BAND',visibilityModel:'IFS'},{canShowAllClear:true}],
+ [/^High$/,{...pt,riskScore:59},{}],
+ [/^Severe$/,{...pt,riskScore:86},{}],
+ [/^Moderate$/,{...pt,riskScore:35},{}]
+]) it(String(text),()=>{
+ render(<TripSummary route={{points:[point,{...point,dataStatus:'LIVE'}],summary:{warningStatus:'LIVE',...extra}}} layer="risk"/>);
+ expect(screen.getByText(text)).toBeTruthy();
+});

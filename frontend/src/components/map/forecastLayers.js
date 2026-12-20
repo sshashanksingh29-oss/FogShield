@@ -55,6 +55,12 @@ export function legend(layer,hi) {
     'linear-gradient(90deg,'+a+','+b+')',labels[i]+' '+lo+(i===3?'–':'–<')+high]);
 }
 
+export const limitedColor = '#B34679';
+export const single = p => p.modelCheck==='SINGLE' || p.visibilityModel==='WeatherAPI.com';
+export const limitedLow = p => !p.warningAtEta && Number.isFinite(p.riskScore) && p.riskScore<25 &&
+  Number.isFinite(p.visibilityMeters) && !['STALE_CACHE','UNAVAILABLE','OUT_OF_RANGE'].includes(p.dataStatus) &&
+  (single(p) || p.modelCheck==='SPLIT' || p.signals?.includes('MIST'));
+
 export function forecastColor(layer,a,b=a) {
   if (!a || !b) return unknown;
   const pair=[a,b];
@@ -66,12 +72,14 @@ export function forecastColor(layer,a,b=a) {
     return visibility.find(([limit])=>min<limit)[1];
   }
   if (pair.some(p=>p.warningAtEta)) return '#7E22CE';
-  if (pair.some(p=>p.dataStatus==='STALE_CACHE' || p.visibilityMeters==null || !Number.isFinite(p.riskScore))) return unknown;
+  if (pair.some(p=>['STALE_CACHE','UNAVAILABLE','OUT_OF_RANGE'].includes(p.dataStatus) || !Number.isFinite(p.visibilityMeters) || !Number.isFinite(p.riskScore))) return unknown;
+  if (Math.max(a.riskScore,b.riskScore)<25 && pair.some(limitedLow)) return limitedColor;
   return riskShade(Math.max(a.riskScore,b.riskScore));
 }
 
 export function pointEvidence(p,hi=false) {
   const words=[];
+  if (limitedLow(p)) words.push(hi?'सीमित भरोसा':'Limited confidence');
   if (p.warningAtEta) words.push(hi?'आधिकारिक चेतावनी':'Official warning at ETA');
   if (p.signals?.includes('MIST')) words.push(hi?'धुंध का अनुमान':'Mist forecast near ETA');
   if (p.signals?.includes('FOG_CODE')) words.push(hi?'कोहरे का पूर्वानुमान':'Fog forecast near ETA');
