@@ -1,3 +1,4 @@
+import {SavedTrip} from './components/planner/SavedTrip';
 import {HazardsPage} from './pages/HazardsPage';
 import {useState} from 'react';
 import {BrowserRouter,Link,Routes,Route} from 'react-router-dom';
@@ -27,6 +28,7 @@ function List({notes=false, dashboard=false}){
       <Link className={card} to="/saved">{t('nav.saved')} · {items.length}</Link>
       <Link className={card} to="/hazards">{t('nav.hazards')} · {tr('Community reports','सामुदायिक रिपोर्ट')}</Link>
     </div>}
+    {!notes&&items.length>0&&<p className="text-sm">{tr('Saved forecasts can change. Recheck before travelling.','सहेजे अनुमान बदल सकते हैं। यात्रा से पहले फिर जाँचें।')}</p>}
     <p>{tr('Saved only in this browser. No account sync or alerts.','केवल इस ब्राउज़र में सहेजा जाता है। सिंक या अलर्ट उपलब्ध नहीं हैं।')}</p>
     {notes ? <form className={card+' space-y-3'} onSubmit={e=>{
       e.preventDefault();const field=e.currentTarget.elements.note;
@@ -42,11 +44,15 @@ function List({notes=false, dashboard=false}){
       {!items.length && <p className={card}>{tr('No saved routes yet. Analyze a road trip and choose Save route.','अभी कोई सहेजा मार्ग नहीं। सड़क यात्रा का विश्लेषण करके मार्ग सहेजें।')}</p>}
     </>}
     {error && <p role="alert">{tr('Browser storage unavailable.','ब्राउज़र में सहेज नहीं सकते।')}</p>}
-    {items.map(r=><div key={r.id} className={card+' flex flex-wrap items-center justify-between gap-3 break-words'}>
-      {notes?<p className="min-w-0">{r.text} · {new Date(r.id).toLocaleString()}</p>:
-        <Link className="font-semibold underline" to="/planner" state={{preset:r}}>{r.origin.label} → {r.destination.label}</Link>}
-      {!dashboard && <button className="text-sm underline" onClick={()=>update(items.filter(x=>x.id!==r.id))}>{t('common.delete')}</button>}
-    </div>)}
+    {items.map(r=>notes?<div key={r.id} className={card+' flex flex-wrap items-center justify-between gap-3 break-words'}>
+      <p className="min-w-0">{r.text} · {new Date(r.id).toLocaleString()}</p>
+      <button className="text-sm underline" onClick={()=>update(items.filter(x=>x.id!==r.id))}>{t('common.delete')}</button>
+    </div>:<SavedTrip key={r.id} item={r} hi={lang==='hi'}
+      onRemove={dashboard?null:()=>update(items.filter(x=>x.id!==r.id))}
+      onUpdate={dashboard?null:next=>{
+        const latest=JSON.parse(localStorage.getItem(key)||'[]');
+        update(latest.map(x=>x.id===next.id?next:x));
+      }}/>)}
   </section>
 }
 function Demo(){

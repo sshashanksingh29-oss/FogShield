@@ -2,14 +2,17 @@
 import {readFileSync,writeFileSync} from 'node:fs';
 const path='src/pages/PlannerPage.jsx';
 const source=readFileSync(path,'utf8').replaceAll('\r\n','\n');
-const demo=source.replace(/  useEffect\(\(\) => \{\n    runAnalysis\(\);[^]*?\n  \}, \[\]\);/,'')
-  .replace('const [includeAlternatives, setIncludeAlternatives] = useState(true)', 'const [includeAlternatives, setIncludeAlternatives] = useState(false)')
+const demo=("import {snapshot} from '../components/planner/SavedTrip';\n"+source)
+  .replace('const next = new Date', 'if(Date.parse(preset.trip?.departureIso)>Date.now()) return utcIsoToIstInput(preset.trip.departureIso); const next = new Date')
+  .replace(/  useEffect\(\(\) => \{\n    runAnalysis\(\);[^]*?\n  \}, \[\]\);/,'')
+  .replace('const [includeAlternatives, setIncludeAlternatives] = useState(true)', 'const [includeAlternatives, setIncludeAlternatives] = useState(!!preset.trip?.alternative)')
   .replace(/  const handleSaveRoute = async[^]*?  const selectedRoute =/, `  const handleSaveRoute = () => {
     try {
       const key='fogshield_public_saved';
       const list=JSON.parse(localStorage.getItem(key)||'[]');
       const id=JSON.stringify([origin.lat,origin.lng,destination.lat,destination.lng]);
-      localStorage.setItem(key, JSON.stringify([{id,origin,destination},...list.filter(r=>r.id!==id)]));
+      const trip=snapshot(selectedRoute,analysis.departureIso||istInputToUtcIso(departureLocal));
+      localStorage.setItem(key, JSON.stringify([{id,origin,destination,trip},...list.filter(r=>r.id!==id)]));
       setSavedNotice(true);
     } catch {setError(lang==='hi'?'सहेजा नहीं जा सका':'Unable to save in this browser.');}
   };
