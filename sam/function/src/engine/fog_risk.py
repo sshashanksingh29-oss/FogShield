@@ -690,10 +690,13 @@ def analyze_routes(
                             if route_idx == 0 and warning_provider is not None else None)
             anchors = route_checks(sampled) if detailed else ((mid_point,sampled[0],sampled[-1]) if station_jobs else (mid_point,))
             met_jobs = {p.index:pool.submit(met_at,p) for p in anchors} if met_no_client is not None else {}
-            series = weather_client.fetch_hourly_series(
-                coordinates=coords_for_api, start_dt=min_eta, end_dt=max_eta)
-            if hasattr(weather_client, "fill_missing_visibility"):
-                weather_client.fill_missing_visibility(series, sampled)
+            if callable(getattr(type(weather_client),"fetch_route_series",None)):
+                series=weather_client.fetch_route_series(sampled, min_eta, max_eta)
+            else:
+                series = weather_client.fetch_hourly_series(
+                    coordinates=coords_for_api, start_dt=min_eta, end_dt=max_eta)
+                if hasattr(weather_client, "fill_missing_visibility"):
+                    weather_client.fill_missing_visibility(series, sampled)
             checks = {i:job.result() for i,job in met_jobs.items()}
             secondary_metno = checks.get(mid_point.index)
             if warnings_job:

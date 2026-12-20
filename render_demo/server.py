@@ -32,7 +32,34 @@ cache_lock = Lock()
 pending = {}
 recent = {}
 next_request = {"road": 0, "train": 0}
-reset_cache = time.monotonic() + 3600
+from collections import OrderedDict
+
+class ForecastCache:
+    """Evict one old entry at a time. Providers still check expiry and stale status."""
+    def __init__(self, capacity=420):
+        self.entries=OrderedDict()
+        self.capacity=capacity
+        self.lock=Lock()
+
+    def get(self, coord_key, forecast_date):
+        key=(coord_key, forecast_date)
+        with self.lock:
+            if key in self.entries:
+                self.entries.move_to_end(key)
+                return self.entries[key]
+
+    def put(self, coord_key, forecast_date, payload, ttl_epoch):
+        key=(coord_key,forecast_date)
+        with self.lock:
+            self.entries[key]=payload
+            self.entries.move_to_end(key)
+            if len(self.entries)>self.capacity:
+                self.entries.popitem(last=False)
+
+forecast_cache=ForecastCache()
+primary_pool=ThreadPoolExecutor(max_workers=2)
+backup_pool=ThreadPoolExecutor(max_workers=2)
+
 
 
 @app.get("/")
@@ -94,6 +121,34 @@ class PublicWeather(analyze_route.OpenMeteoClient):
             self.backup_deadline = time.monotonic() + 8
         fill(series, samples, self.backup_deadline)
 
+    def fetch_route_series(self, samples, start, end):
+        from src.engine.weatherapi_backup import fill
+        coords=[(p.lat,p.lng) for p in samples]
+        started=time.monotonic()
+        job=primary_pool.submit(self.fetch_hourly_series,coords,start,end)
+        from concurrent.futures import wait
+        done,_=wait([job],timeout=.8)
+        overlap=False
+        if not done and os.getenv("WEATHERAPI_KEY","").strip():
+            # Only hedge slow calls. Keep the existing rate, quota and ETA checks.
+            # Use the same cache and grouping as the final merge.
+            overlap=True
+            prefetch=backup_pool.submit(self.fill_missing_visibility,[None]*len(samples),samples)
+        series=job.result()
+        if overlap:
+            from src.engine.weatherapi_backup import covers, needs_check
+            if any(not covers(row,p.eta_dt) for row,p in zip(series,samples)):
+                prefetch.result()
+            elif any(needs_check(row,p.eta_dt) for row,p in zip(series,samples)):
+                wait([prefetch],timeout=2.5)
+        if overlap:
+            # Expired request budget permits only cache reads, no duplicate calls.
+            fill(series,samples,time.monotonic())
+        else:
+            self.fill_missing_visibility(series,samples)
+        print(f"FogShield weather {time.monotonic()-started:.2f}s overlap={overlap}",flush=True)
+        return series
+
     def _fetch_missing_batch(self, **kwargs):
         # Share provider rate limits across road and train calculations.
         with weather_lock:
@@ -130,14 +185,7 @@ class EarlyWarnings:
 
 
 def calculate(payload):
-    global reset_cache
-    cache = analyze_route.get_weather_cache()
-    now = time.monotonic()
-    with cache_lock:
-        if now >= reset_cache or len(cache._store) > 420:
-            cache._store.clear()
-            reset_cache = now + 3600
-
+    cache=forecast_cache
     # Reuse the HTTPS connection across batches. After the deadline skip further
     # batches in this analysis, retaining the existing stale/missing handling.
     warnings = EarlyWarnings()
@@ -160,6 +208,7 @@ def calculate(payload):
 async def produce(key, payload):
     mode = payload.get("mode", "road")
     gate = gates[mode]
+    queued=time.monotonic()
     try:
         try:
             await asyncio.wait_for(gate.acquire(), timeout=35)
@@ -169,6 +218,7 @@ async def produce(key, payload):
             await asyncio.sleep(max(0, next_request[mode] - time.monotonic()))
             next_request[mode] = time.monotonic() + 1.1
             started = time.monotonic()
+            print(f"FogShield queue {started-queued:.2f}s",flush=True)
             result = await run_in_threadpool(calculate, payload)
             print(f"FogShield {mode} analysis {time.monotonic()-started:.2f}s", flush=True)
             if (result["statusCode"] == 200 and len(result["body"]) <= 1500000
