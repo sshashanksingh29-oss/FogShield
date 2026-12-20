@@ -3,6 +3,7 @@ import {readFileSync,writeFileSync} from 'node:fs';
 const path='src/pages/PlannerPage.jsx';
 const source=readFileSync(path,'utf8').replaceAll('\r\n','\n');
 const demo=source.replace(/  useEffect\(\(\) => \{\n    runAnalysis\(\);[^]*?\n  \}, \[\]\);/,'')
+  .replace('const [includeAlternatives, setIncludeAlternatives] = useState(true)', 'const [includeAlternatives, setIncludeAlternatives] = useState(false)')
   .replace(/  const handleSaveRoute = async[^]*?  const selectedRoute =/, `  const handleSaveRoute = () => {
     try {
       const key='fogshield_public_saved';

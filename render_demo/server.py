@@ -5,6 +5,7 @@ import time
 from datetime import datetime, timezone, timedelta
 import asyncio
 from threading import Lock
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 import httpx
 
@@ -85,6 +86,28 @@ class PublicWeather(analyze_route.OpenMeteoClient):
             return super()._fetch_missing_batch(**kwargs)
 
 
+_primary = httpx.Client(timeout=4.0, limits=httpx.Limits(keepalive_expiry=30))
+_warning_pool = ThreadPoolExecutor(max_workers=1)
+_warning_job = None
+
+class EarlyWarnings:
+    """Start the shared official check while OSRM is finding the route."""
+    def __init__(self):
+        global _warning_job
+        self.provider = analyze_route._SHARED_WARNING_PROVIDER
+        with cache_lock:
+            if _warning_job is None or _warning_job.done():
+                _warning_job = _warning_pool.submit(self.provider.fetch_active_fog_warnings)
+            self.job = _warning_job
+
+    @property
+    def check_stats(self):
+        return self.provider.check_stats
+
+    def fetch_active_fog_warnings(self):
+        return self.job.result()
+
+
 def calculate(payload):
     global reset_cache
     cache = analyze_route.get_weather_cache()
@@ -96,7 +119,8 @@ def calculate(payload):
 
     # Reuse the HTTPS connection across batches. After the deadline skip further
     # batches in this analysis, retaining the existing stale/missing handling.
-    with httpx.Client(timeout=4.0) as client:
+    warnings = EarlyWarnings()
+    with nullcontext(_primary) as client:
         deadline = None
         def session():
             nonlocal deadline
@@ -107,7 +131,7 @@ def calculate(payload):
             return nullcontext(client)
 
         weather = PublicWeather(cache=cache, http_client_factory=session)
-        return analyze_route.lambda_handler({"body": json.dumps(payload)}, weather_client=weather)
+        return analyze_route.lambda_handler({"body": json.dumps(payload)}, weather_client=weather, warning_provider=warnings)
 
 
 async def produce(key, payload):

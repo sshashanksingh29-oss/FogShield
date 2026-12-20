@@ -53,7 +53,20 @@ export function TripSummary({route,hi,layer}) {
   const split=pts.find(p=>p.modelCheck==='SPLIT');
   const warning=s.officialWarningActive;
   const backup=pts.filter(p=>usable(p) && p.visibilityModel==='WeatherAPI.com').length;
+  const measured=pts.filter(usable);
+  const lowest=measured.length?Math.min(...measured.map(p=>p.visibilityMeters)):null;
+  const peak=h?Math.max(...measured.map(p=>p.riskScore??0)):null;
+  const mist=measured.some(p=>p.signals?.includes('MIST'));
+  const uncertain=s.canShowAllClear===false||split||route.isMockRoute||mist;
+  const caution=warning?tr('Official warning','आधिकारिक चेतावनी'):
+    h?.partial?tr('Incomplete coverage','अधूरा पूर्वानुमान'):
+    mist?tr('Mist forecast','धुंध का अनुमान'):
+    s.forecastAgreement==='MOISTURE_CAUTION'?tr('Fog possible','कोहरा संभव'):
+    split||s.forecastAgreement==='CONFLICTING_SOURCES'?tr('Forecasts differ','पूर्वानुमानों में अंतर'):
+    uncertain?tr('Check conditions','स्थिति जाँचें'):null;
+  const qualify=!visibility && h?.band===0 && caution;
   const messages=[];
+  if(mist) messages.push(tr('Mist is forecast near a checkpoint.','मार्ग पर धुंध का अनुमान है।'));
   if(!h) messages.push(tr('Fog risk unknown. Try again later.','कोहरे का जोखिम अज्ञात है। बाद में फिर कोशिश करें।'));
   if(route.isMockRoute) messages.push(tr('Demo route with approximate distances.','डेमो मार्ग की दूरी अनुमानित है।'));
   if(warning) messages.push(tr('Official warning for part of this trip.','यात्रा के कुछ हिस्से के लिए आधिकारिक चेतावनी है।'));
@@ -70,6 +83,11 @@ export function TripSummary({route,hi,layer}) {
       {route.isMockRoute && <p className="mb-3 rounded-lg bg-amber-100 p-3 font-semibold text-amber-950">
         {tr('Demo only · Road directions unavailable. The path, distances and times are approximate. Do not use for travel decisions.','केवल डेमो · सड़क मार्ग उपलब्ध नहीं है। रास्ता, दूरी और समय अनुमानित हैं। इनके आधार पर यात्रा का निर्णय न लें।')}
       </p>}
+      {h && <p className="mb-2 text-sm">
+        {measured.length}/{pts.length} {tr('checkpoints with visibility','स्थानों की दृश्यता मिली')}
+        {' · '}{tr('Lowest visibility','न्यूनतम दृश्यता')} {lowest>=1000?(lowest/1000).toFixed(2)+' km':Math.round(lowest)+' m'}
+        {!visibility && <> · {tr('Peak model score','अधिकतम मॉडल अंक')} {peak}/100 {tr('(not a probability)','(प्रतिशत नहीं)')}</>}
+      </p>}
       {backup>0 && <p className="mb-2 text-sm">
         <a className="underline" href="https://www.weatherapi.com/" target="_blank" rel="noreferrer">WeatherAPI.com</a>
         {' · '}{backup}/{pts.length} {tr('checkpoints use backup forecasts','स्थानों पर वैकल्पिक पूर्वानुमान')}
@@ -77,11 +95,12 @@ export function TripSummary({route,hi,layer}) {
       {h?.partial && <p className="mb-2 font-semibold">{tr('Partial forecast · Only available sections are shown.','अधूरा पूर्वानुमान · केवल उपलब्ध हिस्से दिखाए गए हैं।')}</p>}
       {h ? <dl className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3">
         <div className="col-span-2 sm:col-span-1"><Metric icon={visibility?Eye:CloudFog}
-          label={visibility?tr('Lowest forecast visibility','सबसे कम अनुमानित दृश्यता'):tr('Highest forecast fog risk','कोहरे का सबसे ज़्यादा अनुमानित जोखिम')}
-          value={h.value} tone={visibility?'':colours[h.band]}/></div>
-        <Metric icon={MapPin} label={tr('Distance from start','शुरुआत से दूरी')} value={h.location}/>
-        <Metric icon={Clock} label={tr('Expected arrival there','वहाँ पहुँचने का समय')} value={h.time}/>
+          label={qualify?tr('Route assessment','मार्ग का आकलन'):visibility?tr('Lowest forecast visibility','सबसे कम अनुमानित दृश्यता'):tr('Highest forecast fog risk','कोहरे का सबसे ज़्यादा अनुमानित जोखिम')}
+          value={qualify?caution:h.value} tone={qualify?'text-amber-700 dark:text-amber-300':visibility?'':colours[h.band]}/></div>
+        <Metric icon={MapPin} label={qualify?tr('Model peak from start','अधिकतम अंक की दूरी'):tr('Distance from start','शुरुआत से दूरी')} value={h.location}/>
+        <Metric icon={Clock} label={qualify?tr('Arrival at model peak','अधिकतम अंक पर पहुँचने का समय'):tr('Expected arrival there','वहाँ पहुँचने का समय')} value={h.time}/>
       </dl> : <p className="font-semibold">{tr('No current forecast for this route','इस मार्ग का ताज़ा पूर्वानुमान उपलब्ध नहीं है')}</p>}
+      {qualify && <p className="mt-2 text-sm">{tr('Low model score at available checkpoints only. Conditions elsewhere may differ.','केवल उपलब्ध स्थानों पर मॉडल अंक कम हैं। अन्य स्थानों पर स्थिति अलग हो सकती है।')}</p>}
     </div>
     <div className={'mt-3 flex items-start gap-2 rounded-lg px-3 py-2 text-sm '+(warning?'bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-100':'bg-slate-50 text-slate-700 dark:bg-navy-800 dark:text-slate-200')} role={warning?'alert':'status'}>
       <Icon size={16} className="mt-0.5 shrink-0" aria-hidden="true"/>

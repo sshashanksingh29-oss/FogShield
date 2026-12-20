@@ -20,6 +20,8 @@ def _pause_seconds(value):
     return max(60, seconds)
 
 import math
+from bisect import bisect_left
+from functools import lru_cache
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -88,6 +90,7 @@ class WeatherSnapshot:
     fog_area_fraction: float | None = None
     low_cloud_pct: float | None = None
     visibility_hours: tuple = ()
+    mist: bool = False
 
 
 class WeatherCacheBackend:
@@ -131,6 +134,14 @@ def _lerp_optional(a: Any, b: Any, weight: float) -> float | None:
     return round(float(a) + (float(b) - float(a)) * weight, 2)
 
 
+@lru_cache(maxsize=64)
+def _timeline(times):
+    parsed = tuple(_parse_utc_hour(t) for t in times)
+    if any(a >= b for a,b in zip(parsed, parsed[1:])):
+        return ()
+    return parsed
+
+
 def extract_snapshot_for_time(
     hourly_data: dict[str, list[Any]],
     target_dt: datetime,
@@ -160,21 +171,15 @@ def extract_snapshot_for_time(
         if target_dt.tzinfo
         else target_dt.replace(tzinfo=timezone.utc)
     )
-    parsed_times = [_parse_utc_hour(t) for t in times]
-
-    # Find bracketing indices for linear interpolation when target falls between hours
-    before_idx = max(
-        (i for i, t in enumerate(parsed_times) if t <= target_utc),
-        default=0,
-    )
-    after_idx = min(
-        (i for i, t in enumerate(parsed_times) if t >= target_utc),
-        default=len(parsed_times) - 1,
-    )
-    best_idx = min(
-        range(len(parsed_times)),
-        key=lambda idx: abs((parsed_times[idx] - target_utc).total_seconds()),
-    )
+    try:
+        parsed_times = _timeline(tuple(times))
+    except (ValueError, AttributeError, TypeError, OverflowError):
+        parsed_times = ()
+    if not parsed_times:
+        return extract_snapshot_for_time({}, target_dt, "UNAVAILABLE", fetched_at_iso, source_name)
+    after_idx = min(bisect_left(parsed_times, target_utc), len(parsed_times)-1)
+    before_idx = after_idx if parsed_times[after_idx] == target_utc else max(0,after_idx-1)
+    best_idx = min((before_idx,after_idx),key=lambda i:abs(parsed_times[i]-target_utc))
     gap_hours = abs((parsed_times[best_idx] - target_utc).total_seconds()) / 3600.0
     if target_utc < parsed_times[0] or target_utc > parsed_times[-1] or gap_hours > 1:
         return extract_snapshot_for_time({}, target_dt, "OUT_OF_RANGE", fetched_at_iso, source_name)
@@ -233,6 +238,7 @@ def extract_snapshot_for_time(
         forecast_hour_iso=parsed_times[best_idx].isoformat().replace("+00:00", "Z"),
         data_status=effective_status,
         visibility_hours=samples,
+        mist=any(_pick("mist",i) is True for i in (before_idx,after_idx)),
         fetched_at_iso=fetched_at_iso,
         source_name=source_name,
     )
@@ -304,10 +310,11 @@ class OpenMeteoClient:
             else:
                 missing_indices.append(idx)
 
+        batch_size = 40 if os.getenv("FOGSHIELD_SECOND_ROUTER") else 20
         def fetch_batch(start):
             self._fetch_missing_batch(
                 coordinates=coordinates,
-                missing_indices=missing_indices[start:start+20],
+                missing_indices=missing_indices[start:start+batch_size],
                 date_bucket=date_bucket,
                 start_utc=start_utc,
                 end_utc=end_utc,
@@ -318,12 +325,12 @@ class OpenMeteoClient:
         # Workers fill disjoint indexes in the original waypoint order.
         if os.getenv("FOGSHIELD_SECOND_ROUTER"):
             # Render serializes analyses. Stop network requests after a 429.
-            for start in range(0, len(missing_indices), 20):
+            for start in range(0, len(missing_indices), batch_size):
                 fetch_batch(start)
         elif len(missing_indices) > 20:
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=2) as pool:
-                list(pool.map(fetch_batch, range(0, len(missing_indices), 20)))
+                list(pool.map(fetch_batch, range(0, len(missing_indices), batch_size)))
         elif missing_indices:
             fetch_batch(0)
 

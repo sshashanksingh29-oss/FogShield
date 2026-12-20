@@ -44,6 +44,7 @@ def parse(data):
                            relative_humidity_2m=number(h.get("humidity")),
                            wind_speed_10m=number(h.get("wind_kph")),
                            precipitation=number(h.get("precip_mm")),
+                           mist=(h.get("condition") or {}).get("code")==1030,
                            weather_code={1135:45, 1147:48}.get((h.get("condition") or {}).get("code")))
     if not any(r["visibility"] is not None for r in rows.values()):
         return None
@@ -97,6 +98,9 @@ def covers(item, eta):
                is not None for m in (h.get("_models") or {"default":h}).values())
 
 
+# Reuse established HTTPS connections between routes and planner requests.
+_client = httpx.Client(limits=httpx.Limits(max_keepalive_connections=10, keepalive_expiry=30))
+
 def fill(series, samples, deadline):
     key = os.getenv("WEATHERAPI_KEY","").strip()
     if not key:
@@ -145,8 +149,8 @@ def fill(series, samples, deadline):
         mid = (a+b)//2
         order.append(mid)
         gaps.extend([(a,mid),(mid,b)])
-    with httpx.Client() as client, ThreadPoolExecutor(max_workers=5) as pool:
-        jobs = {q:pool.submit(lookup, client, key, q, deadline)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        jobs = {q:pool.submit(lookup, _client, key, q, deadline)
                 for q in (uncached[i] for i in order)}
         for q, job in jobs.items():
             apply(q, job.result())

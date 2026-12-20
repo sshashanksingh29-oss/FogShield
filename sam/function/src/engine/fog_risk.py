@@ -174,7 +174,7 @@ def compute_point_risk(snapshot: WeatherSnapshot) -> dict[str, Any]:
 
     # Keep explicit forecast evidence from being diluted by the weighted average.
     # These are app display thresholds, not IMD severity or probability estimates.
-    signals = []
+    signals = ["MIST"] if snapshot.mist else []
     if not vis_missing:
         # Avoid a step down at exactly 1 km. Preserve the existing visibility scale.
         weighted = max(weighted, vis_score)
@@ -644,7 +644,7 @@ def analyze_routes(
                 candidate_dep = utc_dep + timedelta(hours=offset)
                 if offset != 0 and candidate_dep < now_utc - timedelta(minutes=30):
                     continue
-                shifted_pts = _evaluate_points_at_offset(sampled, series, offset_hours=offset)
+                shifted_pts = evaluated_points if offset == 0 else _evaluate_points_at_offset(sampled, series, offset_hours=offset)
                 shifted_warnings = (
                     match_warnings_for_route(
                         warnings=all_warnings,
